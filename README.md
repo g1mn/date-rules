@@ -45,6 +45,8 @@ node --test
 
 It reads dates written in English, in numbers or in Korean, and it does not turn HTML into text for you.
 
+On Cite the Date an HTML reader also passes which lines share a table or a card (`tables`, `blocks` and the `end` of a heading). They are optional. Without them, some dates in tables and cards get no name or a different answer. The tests that need that reader are not in this repository.
+
 ## License
 
 MIT

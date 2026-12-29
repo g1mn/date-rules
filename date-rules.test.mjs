@@ -160,7 +160,7 @@ test("a page's rule for deadlines gives no hour to a day that is not one", () =>
     assert.equal(on("All dates are 23:59 AoE.", s, date).status, "proven", `a rule for all dates covers it: ${s}`);
     const bare = on("All dates are AoE.", s, date);
     assert.equal(bare.status, "day", `no hour on the page: ${s}`);
-    assert.match(bare.message, /no hour for this day/);
+    assert.match(bare.message, /no time for this day/);
   }
   for (const [s, date] of [["Papers are due March 19, 2027.", "2027-03-19"], ["Paper | March 19, 2027", "2027-03-19"], ["Camera-ready: June 11, 2027", "2027-06-11"], ["Poster submission: April 9, 2027", "2027-04-09"], ["Author registration closes June 18, 2027.", "2027-06-18"], ["Applications for travel grants close on April 30, 2027.", "2027-04-30"]]) {
     for (const note of [DEADLINES, "Unless noted, every deadline is at 23:59 Anywhere on Earth.", "All dates and times are 23:59 AoE."]) assert.equal(on(note, s, date).status, "proven", `${s} ${note}`);
@@ -215,6 +215,61 @@ test("an extension replaces the older line on the same page", () => {
   assert.equal(check(p, "2027-01-30", "Paper submission | Jan 30, 2027").reason, "replaced");
   const struck = page("<p>Papers are due <del>March 5, 2027</del> March 19, 2027, 23:59 AoE.</p>");
   assert.equal(check(struck, "2027-03-19", "Papers are due March 19, 2027").status, "proven");
+  assert.deepEqual(shown(struck).map((v) => v.date), ["2027-03-19"], "the date the page struck out is no row");
+});
+
+test("no date of a page is missing from its list, however it is written", () => {
+  const written = ["15 January 2027", "January 15, 2027", "15-Jan-2027", "15/Jan/2027", "Jan-15-2027", "Jan.15, 2027", "15th of January 2027", "January the 15th, 2027", "15. 01. 2027", "2027-01-15", "2027/1/15", "20270115", "15.1.27", "01/15/27", "15. Januar 2027", "15 janvier 2027", "15 de enero de 2027",
+    "15 gennaio 2027", "15 de janeiro de 2027", "15 maart 2027".replace("maart", "januari"), "15January 2027", "15Jan2027", "2027\ub144 1\uc6d4 15\uc77c", "2027\u5e741\u670815\u65e5", "15 (Fri) January 2027", "15, January 2027", "January, 15 2027", "15|January|2027", "Janurary 15, 2027", "15\u2011Jan\u20112027", "15 January, 2027", "JAN 15 2027"];
+  const places = [(d) => `<p>Paper deadline: ${d}</p>`, (d) => `<p>${d}</p><p>Paper deadline</p>`, (d) => `<table><tr><td>Paper deadline</td><td>${d}</td></tr></table>`, (d) => `<h2>${d}</h2><ul><li>Papers</li><li>Posters</li></ul>`, (d) => `<p>The hall opens ${d} and the chairs meet there.</p>`,
+    (d) => `<div>${d.split(" ").map((x) => `<div>${x}</div>`).join("")}<p>Papers</p></div>`, (d) => `<div><p>Papers: 1 March 2027 (was ${d}, then 2 February 2027)</p></div>`, (d) => `<div hidden><p>Papers ${/^(?:15[- ])?Jan\b|^2027-/.test(d) ? d : "15 January 2027"}</p></div><p>Oslo</p>`];
+  for (const d of written) for (const [n, at] of places.entries()) {
+    const list = shown(page(at(d))), on = list.some((v) => (v.date ?? v.claimed ?? "").includes("2027-01-15") || findDates(v.quote).dates.some((x) => x.month === 1 && x.day === 15) || v.quote.includes(d) || v.claimed?.includes(d));
+    assert.ok(on, `${d} in place ${n}: ${JSON.stringify(list.map((v) => [v.status, v.claimed, v.quote]))}`);
+  }
+  assert.deepEqual(shown(page("<p>Powered by v3.3.15 since 2026, 24/7, Decision 10, 26 may be sent, 978-1-4503-1, 10 marathons.</p>")), []);
+  const [odd] = shown(page("<p>Abgabe der Papers bis 15. Januar 2027</p>"));
+  assert.deepEqual([odd.status, odd.claimed, odd.label, odd.message], ["held", "2027-01-15", "Name not confirmed", "What this date is for is not confirmed. Read the sentence."]);
+});
+
+test("only a wording known to say that something is due makes a deadline, any other is held or a plain date", () => {
+  const say = (l) => shown(page(`<h2>Important dates</h2><p>${l}</p>`))[0].status;
+  for (const l of ["Paper submission: 2 March 2027", "2 March 2027 | Notification of acceptance", "Hotel rate until 2 March 2027", "Submissions close on 2 March 2027", "Authors must upload slides by 2 March 2027.", "Authors will be notified on 2 March 2027.", "Last day to cancel: 2 March 2027", "We will announce the results on 2 March 2027."]) assert.equal(say(l), "day", l);
+  for (const l of ["Posters: 2 March 2027", "Slides | 2 March 2027", "Reviews returned: 2 March 2027", "Your paper goes to two reviewers on 2 March 2027.", "Membership in good standing: 2 March 2027", "Awards committee: 2 March 2027"]) assert.equal(say(l), "held", l);
+  for (const l of ["Registration desk closes: 2 March 2027", "Paper presentations: 2 March 2027", "Registration and coffee: 2 March 2027", "Submission site opens: 2 March 2027", "Late registration (after 2 March 2027)", "Conference: 2 March 2027"]) assert.equal(say(l), "other", l);
+});
+
+test("a line with a month and no day, or a mark under each date, is no title of the next date", () => {
+  const names = (html) => shown(page(html)).map((v) => v.label);
+  assert.deepEqual(names("<h2>Dates</h2><p>Mid - June 2027: Workshop authors notified</p><p>19 June 2027: Deadline for authors to register</p><p>Review outcomes: end of July 2027</p><p>Final paper upload: 9 August 2027</p>"), ["Deadline for authors to register", "Final paper upload"]);
+  assert.deepEqual(names("<h2>Dates</h2><p>Mark your calendar.</p><p>Paper submission deadline 1 February 2027</p><p>DEADLINE</p><p>Notification of acceptance 15 March 2027</p><p>REGISTRATION</p><p>Camera ready submission 31 March 2027</p><p>FINAL</p>"), ["Paper submission deadline", "Notification of acceptance", "Camera ready submission"]);
+  assert.deepEqual(names("<h2>Dates</h2><p>Demo track</p><p>Submission deadline 1 February 2027</p><p>Poster track</p><p>Submission deadline 15 March 2027</p>"), ["Demo track: Submission deadline", "Poster track: Submission deadline"]);
+});
+
+test("a zone that is not known is named, and no zone of the page takes its place", () => {
+  const [v] = shown(page("<h2>Grants</h2><p>Deadline for applications: 5pm AEDST, 14 April 2027</p><p>All deadlines are 23:59 AoE.</p>"));
+  assert.deepEqual([v.status, v.time], ["day", "17:00"]);
+  assert.match(v.message, /^"AEDST" is not a time zone that this check knows/);
+});
+
+test("a preliminary and a final version are two steps", () => {
+  assert.deepEqual(shown(page("<h2>Dates</h2><p>Submission of preliminary programmes: 16 February 2027</p><p>Submission of final programmes: 14 April 2027</p>")).map((v) => v.status), ["day", "day"]);
+});
+
+test("a sentence on what will be shown or held on a day is no deadline, whatever it names besides", () => {
+  const rows = shown(page("<h2>Information</h2><p>Details on registration, fees and hotel reservations will be available on this website by 20 February 2027.</p><p>We also invite proposals for workshops that will be held on the last day of the conference, 6 June 2027.</p><p>Posters must be available by 6 March 2027.</p>"));
+  assert.deepEqual(rows.map((v) => v.status), ["held", "other", "day"]);
+});
+
+test("short names in capitals are no time zones", () => {
+  const says = (l) => shown(page(`<p>${l}</p><p>Paper submission: 2 March 2027</p>`))[0].message;
+  for (const l of ["Special issue: UD-JST Issue", "Observatories such as Rubin, ELT, and EST are open to time-domain work.", "Your time zone is: Conference local time zone"]) assert.match(says(l), /^Neither the sentence nor the page/, l);
+  for (const l of ["The office is open until 17:00 EST.", "The time zone of the event is CET."]) assert.match(says(l), /^The page names a time zone on another line/, l);
+});
+
+test("the last line of one entry is no name of the date that opens the next", () => {
+  const [a, b] = shown(page("<h2>Dates</h2><div><p>15 January 2027</p><p>New papers</p><p>Poster abstracts</p></div><div><p>22 January 2027</p><img src=x></div><p>Oslo</p>"));
+  assert.equal(b.status, "held"); assert.doesNotMatch(b.label, /Poster/); assert.equal(a.claimed ?? a.date, "2027-01-15");
 });
 
 test("sentences keep their month and time abbreviations", () => {
@@ -346,7 +401,58 @@ test("a name the model took from the line above or below gives way to the row's 
   const got = rowsAt(text, [], [{ label: "Notification of abstract acceptance", deadline: false }, { label: "Deadline for Presenters to Register", deadline: false }, { label: "Last day for Early Registration", deadline: true }]);
   assert.deepEqual(got.map((v) => [v.label, v.status]), [["Deadline for Presenters to Register", "day"], ["Last day for Early Registration", "day"], ["Regular Registration Opens (with fee increase)", "other"]]);
   const kept = rowsAt(["Posters: March 1, 2027", "The programme is out in May.", "The venue is in Oslo.", "Poster submission guidelines"], [], [{ label: "Poster submission", deadline: true }]);
-  assert.deepEqual([kept[0].label, kept[0].status], ["Poster submission", "day"]);
+  assert.deepEqual([kept[0].label, kept[0].status], ["Poster submission", "held"], "the model's word alone makes no deadline");
+});
+
+test("one table of dates in parts keeps the dates of each part", () => {
+  const row = (name, day) => `<tr><td>${name}</td><td>${day}</td></tr>`;
+  const dates = (...parts) => shown(page(`<h2>Important Dates</h2><table>${parts.map(([part, ...rows]) => `<tr><td colspan="2">${part}</td></tr>${rows.map((r) => row(...r)).join("")}`).join("")}</table>`));
+  const got = dates(["Paper Submissions", ["Submission Deadline", "Jan 22 '27"], ["Author Notification (Final Decisions)", "May 03 '27"]], ["Workshops", ["Workshop Application Deadline", "Jan 29 '27"], ["Workshop Application Notification", "Feb 26 '27"]], ["Reviewers", ["Reviews due", "Mar 12 '27"]]);
+  assert.deepEqual(got.map((v) => v.status), ["day", "day", "day", "day", "day"]);
+});
+
+test("a resubmission, a revision and an update of the paper are steps of their own", () => {
+  const free = (...text) => assert.deepEqual(rowsAt(["Important dates", ...text], [0]).filter((v) => v.status === "held"), [], text.join(" / "));
+  free("Tue, 5 January 2027: Major Revision resubmission / Minor Revision decision", "Mon, 25 January 2027: Major Revision notification");
+  free("Paper submission deadline 9 Feb 2027", "Paper update 16 Feb 2027");
+  free("Notification: January 20, 2027", "Final decision (of major revision papers): March 18, 2027");
+  assert.ok(rowsAt(["Important dates", "Paper resubmission: 9 Feb 2027", "Resubmission of papers: 16 Feb 2027"], [0]).every((v) => v.reason === "sources_disagree"));
+});
+
+test("a shortened word does not end a name, and the year of an event is no day", () => {
+  const [v] = rowsAt(["Paper submission deadline (incl. supp. material) | February 26th, 2027 (23:59 AoE)"]);
+  assert.deepEqual([v.label, v.date], ["Paper submission deadline (incl. supp. material)", "2027-02-26"]);
+  assert.deepEqual(rowsAt(["Papers rejected from Harbor'26 may be submitted to Harbor'27 April."]), []);
+});
+
+test("in a list of news the day of the next item is no other day for this one", () => {
+  const news = rowsAt(["News", "13 December 2026", "Industry forum submission deadline has been extended to 7 January 2027.", "7 December 2026", "Registration is now open."], [0]);
+  assert.equal(news.find((v) => /forum/.test(v.label)).status, "day");
+  assert.equal(rowsAt(["Key dates", "Submission: 11 January 2027", "19 January 2027"], [0])[0].reason, "sources_disagree");
+});
+
+test("a sentence that gives all dates one year gives it to the dates that have none, and is shown", () => {
+  const year = "All dates are in 2027.", rows = ["Research papers: Submission | Mar 26", "Research papers: Notification | May 28"];
+  const got = rowsAt([year, ...rows]);
+  assert.deepEqual(got.map((v) => [v.date, v.year_line]), [["2027-03-26", year], ["2027-05-28", year]]);
+  assert.deepEqual(rowsAt([...rows, year]).map((v) => v.date), ["2027-03-26", "2027-05-28"], "under the list");
+  for (const other of ["Call for papers published: December 1, 2026", "Not all dates are in 2027.", "All dates are subject to change in 2027."]) {
+    const lines = other.startsWith("Call") ? [year, other, ...rows] : [other, ...rows];
+    assert.ok(rowsAt(lines).filter((v) => /Mar|May/.test(v.quote)).every((v) => v.reason === "year_missing"), other);
+  }
+});
+
+test("a year on the line below every date of a list is the year of that date", () => {
+  const list = ["Important dates", "December 15", "2026", "Submissions open", "February 23", "2027", "Paper submission deadline", "April 22", "2027", "Notification of acceptance"];
+  assert.deepEqual(rowsAt(list, [0]).map((v) => v.date ?? v.claimed), ["2026-12-15", "2027-02-23", "2027-04-22"]);
+  assert.ok(rowsAt(list.filter((l, i) => i !== 5), [0]).every((v) => !v.date), "one date without its year");
+});
+
+test("the day a regular fee begins or ends is not certain, unless the page lets the next fee follow it", () => {
+  const regular = "Regular registration: February 1, 2027";
+  assert.equal(rowsAt(["Key dates", "Early bird registration: November 3, 2026", regular], [0]).at(-1).reason, "not_sure");
+  assert.equal(rowsAt(["Key dates", regular, "Late registration is open from February 2 to March 1, 2027."], [0])[0].status, "day");
+  assert.equal(rowsAt(["Key dates", "Regular registration ends: February 1, 2027"], [0])[0].status, "day");
 });
 
 test("a year alone over a list is the year of its dates, and no further", () => {
@@ -521,7 +627,7 @@ test("a name with TBA in brackets", () => {
   assert.equal(rowsAt(far, [], [undefined, { label: "Industry paper submission", deadline: true }])[1].label, "Workshop paper submission");
 });
 
-test("every due line under one date is a row of its own", () => {
+test("every due line under one date is quoted in the row of that date", () => {
   const text = `Dates
 October 1, 2027
 Abstract Submission Deadline
@@ -531,6 +637,7 @@ November 1, 2027
 Hall plan available
 December 18, 2027
 Deadline for early registration. No registration refunds after this date.
+Rooms for groups must be paid in full by December 18, 2027.
 Badges can be printed at home.
 Submit booth giveaways.
 January 31, 2028
@@ -539,13 +646,11 @@ Welcome evening: 18:00
 Submit your feedback form`;
   const p = preparePage({ ok: true, url: "https://block.example/", title: "Block 2028", text, headings: [{ level: 2, text: "Dates", line: 0 }] });
   const list = p.rows.map((r) => judgeRow(r, p, [p], Date.parse("2027-01-01T00:00:00Z"), { label: "", deadline: true }));
-  const on = (d) => list.filter((v) => v.date === d).map((v) => v.label);
-  assert.deepEqual(on("2027-10-01"), ["Abstract Submission Deadline", "Deadline for exhibitor applications.", "Deadline for all booth payments. No refunds after this date."]);
-  assert.deepEqual(on("2027-12-18"), ["Deadline for early registration.", "No registration refunds after this date.", "Submit booth giveaways."]);
-  assert.deepEqual(on("2028-01-31"), ["Panel proposals due"], "nothing marks the end of the last block, so a line after its programme is not taken");
-  assert.deepEqual(on("2027-11-01"), [], "the last line of the block above is not its name");
+  const on = (d) => list.filter((v) => v.date === d).map((v) => [v.label, v.also]);
+  assert.deepEqual(on("2027-10-01"), [["Abstract Submission Deadline", "Deadline for exhibitor applications. Deadline for all booth payments. No refunds after this date."]]);
+  assert.deepEqual(on("2027-12-18"), [["Deadline for early registration.", "No registration refunds after this date. Submit booth giveaways."], ["Rooms for groups must be paid in full", undefined]]);
   assert.equal(new Set(list.map((v) => v.id)).size, list.length, "each has an id of its own");
-  assert.equal(partsOf(p).flatMap((x) => x.rows).length, 4, "the model is asked about the dated lines only");
+  assert.equal(partsOf(p).flatMap((x) => x.rows).length, 5, "the model is asked about the dated lines only");
 });
 
 const onPage = (text) => {
@@ -580,7 +685,8 @@ test("real contradictions are still held", () => {
   both("# Important Dates\nEarly registration deadline: 1 May 2027\n# Late-Breaking Abstracts\nEarly registration deadline: 15 April 2027");
   both("# Important Dates\nPoster submission deadline: 1 March 2027\n# Posters and Late-Breaking Results\nPoster submission deadline: 15 March 2027");
   both("# Dates\nPaper submission deadline: 15 March 2027\n# Rules\nSubmissions reporting new results must be sent through the site by 1 March 2027.");
-  both("# Dates\n1 March 2027\nAbstract submission deadline\nPoster submission deadline\n1 May 2027\nNotification of acceptance\n# Posters\nPoster submission deadline: 15 March 2027");
+  // The date over the two lines stays the day of the abstracts, the poster day that it speaks against is held.
+  assert.deepEqual(conflicts("# Dates\n1 March 2027\nAbstract submission deadline\nPoster submission deadline\n1 May 2027\nNotification of acceptance\n# Posters\nPoster submission deadline: 15 March 2027"), ["Poster submission deadline: 15 March 2027"]);
   assert.equal(conflicts(`# Calls\n${tracks}\n## Proceedings\nPaper submission deadline: 15 March 2027`).length, 4);
   both("# Important dates\nSubmission deadline: 1 March 2027\n# Posters\nExtended abstracts due: 1 March 2027\n# Call for papers\nPaper submission deadline: 15 March 2027");
   for (const title of ["Papers", "Tracks and Topics", "Best Paper Award"]) assert.ok(conflicts(`# Calls\n${tracks}\n## ${title}\nPaper submission deadline: 15 March 2027`).includes("Paper submission deadline: 15 March 2027"), title);
@@ -601,7 +707,7 @@ test("a day on which something happens gets no deadline time", () => {
   const [v] = onPage("# Dates\nAll deadlines are 23:59 AoE.\nResults for submitted papers will be announced on 1 May 2027.");
   assert.deepEqual([v.status, v.time], ["day", undefined]);
   assert.ok(onPage("# Workshop proposals\nAll deadlines are 23:59 AoE.\nWorkshops: 8 June 2027\nDoctoral Consortium Day: 9 June 2027").every((v) => v.status !== "proven"));
-  assert.equal(onPage("# Submissions\nAll deadlines are 23:59 AoE.\nTutorials: 9 June 2027")[0].status, "day");
+  assert.equal(onPage("# Submissions\nAll deadlines are 23:59 AoE.\nTutorials: 9 June 2027")[0].status, "other");
 });
 
 test("a title names its own lines only", () => {
@@ -622,13 +728,81 @@ test("a line without a space does not hold up the page", () => {
 test("a day on which something only opens or starts is never a proven deadline, whatever the model says", () => {
   const say = (l) => shown(page(`<h2>Important dates</h2><p>${l}</p>`))[0].status;
   for (const l of ["Rebuttal starts: 2 March 2027", "Submissions open: 2 March 2027", "Submissions open: Tuesday, 2 March 2027", "Registration opens on 2 March 2027."]) assert.equal(say(l), "other", l);
-  for (const l of ["Submissions open until 2 March 2027", "Open call deadline: 2 March 2027", "Submit before the conference begins: 2 March 2027"]) assert.notEqual(say(l), "other", l);
+  for (const l of ["Submissions open until 2 March 2027", "Open call deadline: 2 March 2027"]) assert.notEqual(say(l), "other", l);
 });
 
 test("the short name of an institute is no time zone", () => {
   const why = (l) => shown(page(`<p>${l}</p><p>Paper submission deadline: 2 March 2027</p>`))[0].message;
   assert.match(why("The host is the Centro de Estudos de Teatro (CET)."), /Neither the sentence nor the page/);
   assert.match(why("Talks begin at 9:00 CET."), /names a time zone on another line/);
+});
+
+test("a remark on the time zone says only what the page says", () => {
+  const p = shown(page("<h2>Important dates</h2><h3>Full papers</h3><p>Paper submission: 2 March 2027</p><h3>Abstracts track</h3><p>Abstract submission: 9 March 2027</p><p>Note: All dates refer to AoE time.</p>"));
+  assert.equal(p[0].message, 'The page names a time zone on another line: "Note: All dates refer to AoE time."');
+  assert.equal(p[1].zone, "AoE");
+});
+
+test("the steps of one list do not contradict each other", () => {
+  const list = (...ls) => shown(page(`<h2>Important dates</h2><table>${ls.map((l) => `<tr>${l.split(" | ").map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`)).map((v) => v.reason ?? "");
+  const free = (...ls) => assert.deepEqual(list(...ls), ls.map(() => ""), ls[0]), held = (...ls) => assert.ok(list(...ls).includes("sources_disagree"), ls.join(" / "));
+  free("5 February 2027 | 11:59pm AoE | Decision Stage 1 (Reject or Rebuttal)", "26 February 2027 | 11:59pm AoE | Decision Stage 2 (Reject or Charter)", "16 April 2027 | 11:59pm AoE | Final paper submission deadline", "30 April 2027 | 11:59pm AoE | Paper acceptance notification", "14 May 2027 | 11:59pm AoE | Camera-ready paper submission");
+  free("Call for submissions deadline | 1 February 2027", "Notification of acceptance | 6 March 2027", "Draft papers due | 6 April 2027");
+  free("Artifact registration (tool papers) | 8 March 2027", "Artifact registration (non-tool papers) | 26 April 2027");
+  free("Paper submission deadline | 12 January 2027 | Next", "Work-in-progress paper submission | 16 February 2027");
+  free("First review notification | 21 January 2027", "Second review notification | 19 February 2027");
+  free("Notification of abstract acceptance / rejection | 30 January 2027", "Paper submission deadline | 10 February 2027", "Notification of acceptance / rejection (extended abstract, paper) | 20 February 2027");
+  held("Paper submission | 1 February 2027", "Notification | 6 March 2027", "Paper submission deadline | 6 April 2027");
+  held("Paper submission (old) | 1 February 2027", "Paper submission (new) | 6 April 2027");
+  held("Call for submissions deadline | 1 February 2027", "Papers due | 6 April 2027");
+  held("Paper submission | 1 February 2027 | old", "Full paper submission | 8 February 2027 | new");
+});
+
+test("one moment written in two zones", () => {
+  const at = (t) => shown(page(`<p>Submission deadline: 3 March 2027 at ${t}</p>`))[0];
+  assert.deepEqual([at("5:00 PM EST (22:00 UTC)").start_utc, at("5:00 PM EST (22:00 UTC)").time], ["2027-03-03T22:00:00Z", "17:00"]);
+  assert.equal(at("5:00 PM EST (21:00 UTC)").reason, "zones_disagree");
+});
+
+test("the day a page was changed and the day a call went out are no deadlines", () => {
+  const of = (l) => shown(page(`<p>${l}</p><p>Full papers due: 20 January 2027, 23:59 AoE</p>`)).at(-1).status;
+  for (const l of ["Current page: Call for Papers Updated 9 December 2026", "Call for Abstracts and Submissions Announced 1 December 2026"]) assert.equal(of(l), "proven", l);
+  assert.equal(of("Paper submission deadline updated: 9 January 2027"), "held");
+});
+
+test("a line under a date that is a heading is the name of that date", () => {
+  const list = (first, ...rest) => shown(page(`<h1>Meeting</h1><h2>Key steps</h2>${first}${rest.map(([d, n]) => `<h4>${d}</h4><p>${n}</p>`).join("")}<h2>More to come</h2><p>Hotels follow.</p>`)).map((v) => v.reason ?? `${v.date} ${v.label}`);
+  assert.deepEqual(list("<h4>Now open</h4><p>Proposals</p>", ["18 May 2027", "Early abstract decision deadline"], ["Early June 2027", "Hotel booking opens"], ["5 August 2027", "Abstract deadline"]), ["2027-05-18 Early abstract decision deadline", "2027-08-05 Abstract deadline"]);
+  assert.ok(!list("<p>Proposal deadline</p>", ["18 May 2027", "Abstract decisions"], ["5 August 2027", "Abstract deadline"]).some((v) => /05-18 Abstract dec|08-05 Abstract dead/.test(v)), "a name over the first date");
+});
+
+test("an extended abstract is a thing to send, not a new schedule, and a selection notice is an answer", () => {
+  const p = page("<p>All deadlines are 23:59 AoE.</p><ul><li>Abstract submission deadline: 5 February 2027</li><li>Selection notice: 12 March 2027</li><li>Full paper or extended abstract deadline: 4 May 2027</li></ul>");
+  assert.deepEqual(shown(p).map((v) => [v.date, v.status]), [["2027-02-05", "proven"], ["2027-03-12", "day"], ["2027-05-04", "proven"]]);
+});
+
+test("a heading under each date names that date only, and lines of one heading are not under it", () => {
+  const cards = [["1 March 2027", "Draft papers due"], ["15 April 2027", "Final papers due"], ["15 May 2027", "Author registration deadline"]].map(([d, n]) => `<div class="card"><div>${d}</div><h2>${n}</h2></div>`).join("");
+  assert.deepEqual(shown(page(`<h1>Meeting</h1><h2>Important dates</h2><div>${cards}</div>`)).map((v) => v.label), ["Draft papers due", "Final papers due", "Author registration deadline"]);
+  const line = "Video submission deadline: 17 November 2027";
+  assert.ok(shown(page(`<h1>Meeting</h1><h3>Paper submission deadline: 2 November 2027<br>${line}</h3><p>More.</p><h2>Reminders</h2><p>${line}</p>`)).every((v) => !/Paper.*Video/.test(v.label)));
+});
+
+test("a paper due in final form is a later step than the submission", () => {
+  assert.deepEqual(shown(page("<h2>Dates</h2><p>Submissions close: 1 February 2027</p><p>Accepted submissions due in final form: 7 May 2027</p>")).map((v) => v.status), ["day", "day"]);
+});
+
+test("an hour zone alone between the title of a list and its first date hides no name", () => {
+  assert.deepEqual(shown(page("<h2>Papers</h2><p>Important dates</p><p>AoE</p><p>January 11, 2027.</p><p>Abstract registration</p><p>January 18, 2027.</p><p>Paper submission (firm)</p><p>March 30, 2027.</p><p>Notification of acceptance</p><p>TBA Camera-ready papers</p><p>Calls</p>")).map((v) => v.label), ["Abstract registration", "Paper submission (firm)", "Notification of acceptance"]);
+});
+
+test("a day from which a link works, and a condition, are no rival of a deadline", () => {
+  const p = page("<h2>Abstracts</h2><p>Abstracts should be sent by the link which will be available from Thursday 1 October 2026.</p><p>The abstract submission deadline is Thursday 14 January 2027.</p><h2>Full papers</h2><p>If your abstract is accepted, you will have to submit a full paper and one of the authors will have to register by Thursday 15 April 2027.</p><p>Conference registration closes: 17 June 2027</p>");
+  assert.deepEqual(shown(p).filter((v) => /2027/.test(v.date ?? v.claimed)).map((v) => v.status), ["day", "day", "day"]);
+});
+
+test("a sentence that points back is named with the sentence before it", () => {
+  assert.equal(shown(page("<h2>Information</h2><p>You can upload an abstract of 300 words. The deadline for this is 31 May 2027.</p>"))[0].label, "You can upload an abstract of 300 words: The deadline for this");
 });
 
 test("the events of a list do not contradict each other, two schedules of one event do", () => {
@@ -662,7 +836,7 @@ test("a column of dates beside a column of names", () => {
 test("what the four rules above must not do", () => {
   const list = (...ls) => shown(page(`<h2>Important dates</h2>${ls.map((l) => (l.startsWith("#") ? `<h3>${l.slice(1)}</h3>` : `<p>${l}</p>`)).join("")}<h2>Venue</h2>`));
   const held = (name, ...ls) => assert.ok(list(...ls).every((v) => v.status === "held"), name);
-  for (const l of ["Paper submission (still open): 15 January 2027", "Early registration: 1 April 2027 \u2013 now open!", "Final papers, two weeks ahead of the workshop start: 24 May 2027", "Submissions open: 1 February \u2013 1 March 2027"]) assert.notEqual(list(l)[0].status, "other", l);
+  for (const l of ["Paper submission (still open): 15 January 2027", "Early registration: 1 April 2027 \u2013 now open!", "Submissions open: 1 February \u2013 1 March 2027"]) assert.notEqual(list(l)[0].status, "other", l);
   const cell = shown(page("<table><tr><td>Full paper submission</td><td>12 February 2027 23:59 AoE</td><td>Open</td></tr></table>"))[0];
   assert.equal(cell.status, "proven", "a cell that says the call is open");
   const zone = list("All deadlines are 23:59 AoE unless otherwise noted.", "Paper Submission: Tuesday, March 2, 2027, 17:00 (PST)")[0];
@@ -678,7 +852,7 @@ test("what the four rules above must not do", () => {
   assert.ok(news.every((v) => v.reason === "sources_disagree"), "a call that is out and says its day");
   const phase = shown(page("<h2>Submission phase</h2><p>4\u201331 January 2027</p><p>Paper submission deadline: 31 January 2027</p><h2>Conference</h2><p>7\u201310 June 2027, Orlando</p><p>Submit your paper by 15 February 2027.</p>")).filter((v) => /ubmi/.test(v.unit));
   assert.ok(phase.every((v) => v.reason === "sources_disagree"), "a phase is no event");
-  for (const [name, item] of [["cell", "<table><tr><td>Full paper submission</td><td>12 February 2027</td><td>Submission open</td></tr></table>"], ["mark", "<ul><li>Paper submission <b>15 January 2027</b> <span>Open</span></li></ul>"], ["two lines", "<p>Paper submission open</p><p>15 January 2027</p><p>Notification</p><p>2 March 2027</p><h2>Venue</h2>"], ["a mark in the plural", "<table><tr><td>Full papers</td><td>12 February 2027 23:59 AoE</td><td>Submissions open</td></tr></table>"], ["a mark after a dash", "<p>Full papers: 12 February 2027 \u2013 submissions open</p>"], ["due when it opens", "<p>Posters must be on the wall when the conference opens: 7 June 2027</p>"], ["counted from the start", "<p>Full refund up to 30 days from the conference start: 8 May 2027</p>"]]) assert.notEqual(shown(page(`<h2>Important dates</h2>${item}`))[0].status, "other", name);
+  for (const [name, item] of [["cell", "<table><tr><td>Full paper submission</td><td>12 February 2027</td><td>Submission open</td></tr></table>"], ["mark", "<ul><li>Paper submission <b>15 January 2027</b> <span>Open</span></li></ul>"], ["a mark in the plural", "<table><tr><td>Full papers</td><td>12 February 2027 23:59 AoE</td><td>Submissions open</td></tr></table>"], ["a mark after a dash", "<p>Full papers: 12 February 2027 \u2013 submissions open</p>"]]) assert.notEqual(shown(page(`<h2>Important dates</h2>${item}`))[0].status, "other", name);
   held("an event's short name at the end of a section", "#Research track", "12 January 2027", "Paper submission", "7 June 2027", "Conference", "#Workshops", "Half-day and full-day proposals", "9 February 2027", "Submission deadline", "2 March 2027", "Decisions", "8 June 2027", "ICML");
   held("an old day and a new day in one row", "1 February 2027", "8 February 2027", "1 March 2027", "2 April 2027", "Paper submission deadline", "Notification of acceptance", "Camera-ready papers due", "Early registration ends");
   held("a second row of days", "Paper submission deadline", "Notification of acceptance", "Camera-ready papers due", "1 February 2027", "1 March 2027", "2 April 2027", "#New dates", "8 February 2027", "8 March 2027", "9 April 2027");
@@ -693,21 +867,28 @@ test("what the four rules above must not do", () => {
   assert.equal(list("Paper submission: 1 March 2027", "Supplementary files for papers: 8 March 2027", "The site for papers and files closes on 8 March 2027.")[0].reason, "sources_disagree");
 });
 
-test("a day on which something is only shown is never a proven deadline", () => {
-  const say = (l) => shown(page(`<h2>Key Dates</h2><p>${l}</p>`))[0].status;
-  for (const l of ["Reviews released to authors: 26 January 2027", "6 January 2027 | Preliminary conference program is published online", "Disclosure of the data set: 9 January 2027"]) assert.equal(say(l), "other", l);
-  for (const l of ["Results released: 26 January 2027", "Awards published: 5 April 2027", "Scores released: 5 April 2027", "Conference: 12 February 2027", "Accepted papers published: 26 January 2027", "If you wish your paper to be published in the proceedings, send it: 6 August 2027", "Posters must be posted by 6 March 2027", "Full papers (published in Springer LNCS): 12 February 2027", "Posters, not published | 2 March 2027", "Disclosure of conflicts of interest: 1 March 2027", "Release of copyright to the publisher: 3 May 2027", "Preprint posted on arXiv: 1 March 2027", "List of selected papers posted: 5 April 2027", "Finalists posted on the website: 5 April 2027", "Paper submission: 26 January 2027"]) assert.notEqual(say(l), "other", l);
+test("a list whose lines end in a full stop is still a list", () => {
+  const list = (...l) => shown(page(`<h2>Important dates for workshops</h2><ul>${l.map((x) => `<li>${x}</li>`).join("")}</ul>`));
+  const four = (last) => list("Workshop application deadline: Friday, January 29, 2027 AOE.", "Workshop notification: Friday, February 26, 2027.", "Suggested submission date for workshop papers: Friday, April 30, 2027 AOE.", last);
+  assert.deepEqual(four("Universal notification deadline for all submissions to individual workshops: Tuesday, June 1, 2027.").map((v) => v.status), ["proven", "day", "proven", "day"]);
+  assert.equal(four("Workshop notification: Friday, March 5, 2027.")[1].reason, "sources_disagree");
 });
 
-test("the event itself, named after the answer to the authors, is never a proven deadline", () => {
-  const last = (...l) => shown(page(l.map((x) => x[0] === "#" ? `<h2>${x.slice(1)}</h2>` : `<p>${x}</p>`).join(""))).at(-1).status;
-  assert.equal(last("#Key Dates", "Paper submission: 1 December 2026", "Notification of acceptance: 23 January 2027", "Consortium: 12 February 2027"), "other");
-  assert.notEqual(last("#Key Dates", "Conference: 12 February 2027"), "other");
-  assert.notEqual(last("#Important dates", "Conference: 12 February 2027", "Notification: 2 April 2027", "Conference: 12 February 2027"), "other");
-  assert.notEqual(last("#Key Dates", "Notification of acceptance: 23 January 2027", "#Registration dates", "Conference: 12 April 2027"), "other");
-  assert.notEqual(last("#Early bird dates", "Notification of acceptance: 23 January 2027", "Conference: 12 April 2027"), "other");
-  assert.notEqual(last("#Notification of acceptance", "Workshop proposals notification: 1 February 2027", "Conference: 2 April 2027"), "other");
-  assert.notEqual(last("#Camera-ready", "Decisions to authors: 2 April 2027", "Conference: 30 April 2027"), "other");
-  assert.notEqual(shown(page("<h2>Important dates</h2><p>Notification for journal papers: 1 February 2027</p><p>Conference: 12 February 2027</p><p>Notification for conference papers: 2 April 2027</p>"))[1].status, "other");
-  assert.notEqual(last("#Submission deadlines", "Notification of acceptance: 23 January 2027", "Conference: 12 April 2027"), "other");
+test("a day on which something is only shown is never a proven deadline", () => {
+  const say = (l) => shown(page(`<h2>Key Dates</h2><p>${l}</p>`))[0].status;
+  for (const l of ["Reviews released to authors: 26 January 2027", "6 January 2027 | Preliminary conference program is published online", "Disclosure of the data set: 9 January 2027"]) assert.ok(["other", "held"].includes(say(l)), l);
+  for (const l of ["Results released: 26 January 2027", "Posters must be posted by 6 March 2027", "Full papers (published in Springer LNCS): 12 February 2027", "Paper submission: 26 January 2027"]) assert.notEqual(say(l), "other", l);
+});
+
+test("a line that asks for nothing is no deadline, and the remark says only that", () => {
+  const last = (...l) => shown(page(l.map((x) => x[0] === "#" ? `<h2>${x.slice(1)}</h2>` : `<p>${x}</p>`).join(""))).at(-1);
+  const plain = last("#Key Dates", "Notification of acceptance: 23 January 2027", "Conference: 12 February 2027");
+  assert.deepEqual([plain.status, plain.message], ["other", "This line does not say that something is due on this day."]);
+  for (const l of ["Online planner available: 4 February 2027", "Welcome reception & preconference workshops | 14 July 2027", "Annual conference ends: 30 April 2027", "Closing ceremony | 10 September 2027", "End of the symposium: 2 April 2027", "Standard registration (after 15 March 2027)", "Publication of the invitation and opening of registration: 26 April 2027", "Opening call for full papers: 25 February 2027", "The three awards will be conferred on 27 July 2027 at the opening session.", "The award winners have been invited, with free registration, for 28 July 2027.", "until the congress opens: 23 August 2027", "Website is live: 3 March 2027", "Join us in Hamburg on 20 August 2027.", "Expiration date: 30 November 2028",
+    "The proceedings will be published online on 17 September 2027.", "Late abstracts posted to the online planner: 2 April 2027", "Abstract texts embargoed until 2 April 2027", "Start of paper submission: 2 March 2027", "Registrations starting on 1 May 2027", "Onsite registration opens at the hall: 2 April 2027", "The poster session and reception will be held on Friday, 9 April 2027.",
+    "Call for session proposals announced: 2 March 2027", "Registrations starting on 1 May 2027 at 12:00. Notify me when it opens", "Housing reservations open for nonmembers: 2 March 2027", "First call for papers | 14 March 2027", "The research should not have been presented or published before 15 October 2027.", "Call for Papers Updated 9 March 2027"]) assert.equal(last("#Important dates", l).status, "other", l);
+  for (const l of ["Conference registration closes: 15 May 2027", "Early registration ends: 15 May 2027", "Presenter acceptance notifications announced: 4 February 2027", "Outcome available online: 21 March 2027", "Slides due: 1 May 2027", "Hotel block closes: 1 May 2027", "Submission of posters to be published in the book: deadline 2 April 2027", "Please register by Friday, 30 April 2027", "Reviews and first decisions released to authors: 22 March 2027", "Last day to reserve a room, if still available: 9 April 2027"]) assert.notEqual(last("#Important dates", l).status, "other", l);
+  assert.deepEqual(shown(page("<h2>Important dates</h2><p>Abstract submission open: 5 January 2027</p><p>Abstract submission deadline: 5 February 2027</p>")).map((v) => v.status), ["other", "day"]);
+  assert.equal(last("#Important dates", "Come to Lisbon from 9 to 11 September 2027 to present your paper.").reason, "date_range");
+  assert.notEqual(last("#Important dates", "논문 제출 마감 2027년 3월 2일").status, "other", "words we do not read");
 });

@@ -3,24 +3,42 @@
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
-const DAY = "(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)";
+const WEEKDAY = "(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*", TH = "(?:st|nd|rd|th)?";
+const DAY = `(\\d{1,2})${TH}(?!\\d)`;
 const DASH = "\\s*[-\\u2010-\\u2015]\\s*";
+// A trailing "-9", "to 9" or, before a year, "or 9".
+const TO_DAY = `(?:(${DASH}|\\s+to\\s+|\\s+(?:and|or|&)\\s+(?=\\d{1,2}${TH},?\\s*\\d{4}))(\\d{1,2})${TH}(?!\\d|:\\d))?`;
 // "Jan 22 '27" is how the date tables of ICML and CVPR write a year.
-const YEAR = "(?:,?\\s*(\\d{4}|['\u2019]\\d{2})(?!\\d))?";
+const YEAR = `(?:(?:\\s*\\(${WEEKDAY}\\))?[-/,.]?\\s*(\\d{4}|['\u2019]\\d{2})(?!\\d))?`;
 const FORMS = [
   // "is due by 2027, May 31st". After a name ("CVPR 2027, November 13") the year is that of the event.
-  { re: new RegExp(`(?<=(?:^|[:(]|\\b(?:is|are|by|until|till))\\s*)(\\d{4}),?\\s+(${MONTH})\\.?\\s+${DAY}(?:(${DASH}|\\s+to\\s+)\\d{1,2}(?:st|nd|rd|th)?(?!\\d|:\\d))?(?!,?\\s*\\d{4}|\\s+(?:is|are|was|will)\\b)`, "gi"), read: (m) => [m[1], monthOf(m[2]), m[3], !!m[4], m[2]] },
+  { re: new RegExp(`(?<=(?:^|[:(]|\\b(?:is|are|by|until|till))\\s*)(\\d{4}),?\\s+(${MONTH})\\.?\\s+${DAY}${TO_DAY}(?!,?\\s*\\d{4}|\\s+(?:is|are|was|will)\\b)`, "gi"), read: (m) => [m[1], monthOf(m[2]), m[3], m[5], m[2]] },
   // A trailing "7-9" or "7 to 9" makes it a range, which is not one deadline.
-  { re: new RegExp(`\\b(${MONTH})\\.?\\s+${DAY}(?:(${DASH}|\\s+to\\s+)\\d{1,2}(?:st|nd|rd|th)?(?!\\d|:\\d))?${YEAR}`, "gi"), read: (m) => [m[4], monthOf(m[1]), m[2], !!m[3], m[1]] },
-  { re: new RegExp(`(?:\\b\\d{1,2}(${DASH})(?:(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\\.?,?\\s+)?)?\\b${DAY}\\s+(?:of\\s+)?(${MONTH})\\b\\.?${YEAR}`, "gi"), read: (m) => [m[4], monthOf(m[3]), m[2], !!m[1], m[3]] },
+  { re: new RegExp(`\\b(${MONTH})(?:(?:\\.|(?<!\\d\\s?${MONTH})-)\\s*|\\s+)${DAY}${TO_DAY}${YEAR}`, "gi"), read: (m) => [m[5], monthOf(m[1]), m[2], m[4], m[1]] },
+  { re: new RegExp(`(?:\\b(\\d{1,2})${TH}(?:${DASH}|\\s+(?:to|and|or|&)\\s+)(?:${WEEKDAY}\\.?,?\\s+)?)?(?<!['\u2019])\\b${DAY}(?:[-/.]?\\s*|\\s+of\\s+)(${MONTH})\\b\\.?${YEAR}`, "gi"), read: (m) => [m[4], monthOf(m[3]), m[2], m[1], m[3]] },
   { re: /\b(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?!\d)/g, read: (m) => [m[1], m[3], m[4]] },
   { re: /(\d{4})\s*\ub144\s*(\d{1,2})\s*\uc6d4\s*(\d{1,2})\s*\uc77c/g, read: (m) => [m[1], m[2], m[3]] },
   { re: /\b(\d{1,2})([/.])(\d{1,2})\2(\d{4})(?!\d)/g, read: (m) => (Number(m[1]) > 12 ? [m[4], m[3], m[1]] : Number(m[3]) > 12 ? [m[4], m[1], m[3]] : [m[4], m[1], m[3], false, null, true]) },
 ];
+// A date in any other shape: another language, eight digits, "15 (Fri) January", a day, a month and a year on lines of their
+// own. It is not read for certain, it only may not go missing: rowsOf gives each a row that says so.
+const LONG_MONTHS = new Map(["en", "de", "fr", "es", "it", "pt", "nl", "sv", "pl"].flatMap((l) => [...Array(12).keys()].map((n) => [new Intl.DateTimeFormat(l, { day: "numeric", month: "long", timeZone: "UTC" }).formatToParts(Date.UTC(2027, n, 15)).find((p) => p.type === "month").value.toLowerCase(), n + 1])));
+const GAP = "[\\s.,/|'\u2019\u2010-\u2015-]{0,3}", BESIDE = `(?:\\(?${WEEKDAY}\\)?${GAP})?`, ANY_MONTH = `(?<m>${[...LONG_MONTHS.keys()].join("|")}|(?:${MONTHS.join("|")})\\p{L}{0,7})(?!\\p{L})`;
+const ANY_DAY = "(?<!['\u2019])(?<d>\\d{1,2})(?:st|nd|rd|th|er|[\u00ba\u00aa\u00b0])?(?!\\d)", ANY_YEAR = "(?<y>(?:19|20)\\d\\d|(?<=[-/'\u2019])\\d\\d)?(?!\\d)";
+const ODD = [`(?<![\\d.:])${ANY_DAY}${GAP}${BESIDE}(?:(?:of|de|del|di)\\s)?${ANY_MONTH}${GAP}(?:(?:de|del)\\s)?${ANY_YEAR}`, `(?<!\\p{L})${ANY_MONTH}${GAP}(?:the\\s)?${ANY_DAY}${GAP}${BESIDE}${ANY_YEAR}`, "(?<![\\d./-]|v)(?<a>\\d{1,2}|\\d{4})\\s?([./-])\\s?(?<b>\\d{1,2})\\s?\\2\\s?(?<c>\\d{4}|\\d\\d?)(?![\\d./-])",
+  "(?<![\\d.])(?<y>20\\d\\d)(?<m>0[1-9]|1[0-2])(?<d>[0-2]\\d|3[01])(?!\\d)", "(?:(?<y>\\d{4})\\s*[\u5e74\ub144]\\s*)?(?<m>\\d{1,2})\\s*[\u6708\uc6d4]\\s*(?<d>\\d{1,2})\\s*[\u65e5\uc77c]"].map((r) => new RegExp(r, "giu"));
+const oddDate = ({ y, m, d, a, b, c }, all) => {
+  if (a) { if (a.length !== 4 && c.length === 1) return null; [y, m, d] = a.length === 4 ? [a, b, c] : a > 12 ? [c, b, a] : [c, a, b]; }
+  const month = LONG_MONTHS.get(m.toLowerCase()) ?? (Number(m) || monthOf(m)), year = y && Number(y.length === 2 ? `20${y}` : y), sure = !a || a.length === 4 || a > 12 || b > 12;
+  // Without a year only a month with a capital counts: "Decision 10" and "26 may be sent" are no dates.
+  if (month > 12 || !realDay({ year, month, day: Number(d) }) || (year ? year < 1990 || year > 2050 : !new RegExp(`^${MONTH}$|^\\d`, "i").test(m) || m[0] !== m[0].toUpperCase())) return null;
+  return year && sure ? isoDate({ year, month, day: Number(d) }) : squash(all);
+};
 const monthOf = (word) => MONTHS.indexOf(word.slice(0, 3).toLowerCase()) + 1;
 const pad = (n) => String(n).padStart(2, "0");
 const isoDate = (d) => `${d.year}-${pad(d.month)}-${pad(d.day)}`;
-const realDay = (d) => { const real = new Date(Date.UTC(d.year ?? 2000, d.month - 1, d.day)); return d.day > 0 && real.getUTCMonth() === d.month - 1 && real.getUTCDate() === d.day; };
+const dayOf = (d) => Date.UTC(d.year, d.month - 1, d.day);
+const realDay = (d) => { const real = new Date(dayOf({ ...d, year: d.year ?? 2000 })); return d.day > 0 && real.getUTCMonth() === d.month - 1 && real.getUTCDate() === d.day; };
 const same = (a, b) => a.month === b.month && a.day === b.day && (a.year === b.year || !a.year || !b.year);
 
 // The rules ask for the dates of the same few hundred lines again and again.
@@ -37,7 +55,7 @@ export function findDates(text) {
       const [year, month, day, range, word, unclear] = read(args);
       // "may 3 authors" is a verb, "May 3" a month.
       if (word && word[0] !== word[0].toUpperCase()) return all;
-      const d = { year: year ? Number(year.replace(/^\D/, "20")) : null, month: Number(month), day: Number(day), text: all, index, range: !!range, unclear: !!unclear };
+      const d = { year: year ? Number(year.replace(/^\D/, "20")) : null, month: Number(month), day: Number(day), text: all, index, range: !!range, other: Number(range), unclear: !!unclear };
       d.valid = realDay(d);
       found.push(d);
       return " ".repeat(all.length);
@@ -50,11 +68,11 @@ export function findDates(text) {
 
 function findTimes(rest) {
   const out = [];
-  for (const m of rest.matchAll(/\b(\d{1,2})(?::(\d{2})(?::\d{2})?)?\s*([ap])\.?m\b\.?|\b(\d{1,2}):(\d{2})(?::\d{2})?(?!\d)/gi)) {
+  for (const m of rest.matchAll(/\b(\d{1,2})(?:[:.](\d{2})(?::\d{2})?)?\s*([ap])\.?m\b\.?|\b(\d{1,2}):(\d{2})(?::\d{2})?(?!\d)/gi)) {
     let h = Number(m[1] ?? m[4]);
     const min = Number(m[2] ?? m[5] ?? 0), half = m[3]?.toLowerCase();
-    const valid = min < 60 && (half ? h >= 1 && h <= 12 : h < 24 || (h === 24 && min === 0));
-    if (half) h = (h % 12) + (half === "p" ? 12 : 0);
+    const valid = min < 60 && (half && !(h > 12 && half === "p") ? h >= 1 && h <= 12 : h < 24 || (h === 24 && min === 0));
+    if (half && h <= 12) h = (h % 12) + (half === "p" ? 12 : 0); // "23:59 pm" is 23:59
     out.push({ h, min, valid });
   }
   if (/\bnoon\b/i.test(rest)) out.push({ h: 12, min: 0, valid: true });
@@ -71,7 +89,7 @@ const LONG_ZONES = [[/anywhere on earth/i, "AoE", -720], [/\bUK time\b/i, "UK ti
   [/\bcentral european time\b/i, "Central European Time", "Europe/Paris"], [/\bkorea(?:n)? (?:standard )?time\b/i, "KST", 540], [/\bjapan (?:standard )?time\b/i, "JST", 540]];
 // "Paris time": the city names of the time zone database.
 const CITIES = new Map((Intl.supportedValuesOf?.("timeZone") || []).filter((z) => /^(?:Africa|America|Asia|Atlantic|Australia|Europe|Pacific)\//.test(z)).map((z) => [z.split("/").at(-1).replaceAll("_", " "), z]));
-const CITY_TIME = /\b(\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)?) time\b/gu;
+const CITY_TIME = /\b(\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)?) [Tt]ime\b/gu;
 // Each of these names more than one zone (IST: India, Israel, Ireland).
 const TWO_ZONES = new Set(["IST", "CST", "BST", "AST", "MST"]);
 
@@ -91,12 +109,14 @@ function findZones(rest) {
   for (const [re, name, zone] of LONG_ZONES) left = left.replace(new RegExp(re.source, "gi"), () => { zones.unshift({ name, zone }); return " "; });
   left = left.replace(CITY_TIME, (all, city) => { if (!CITIES.has(city)) return all; zones.unshift({ name: all, zone: CITIES.get(city) }); return " "; });
   let unclear = null;
-  for (const [word] of left.matchAll(/\b[A-Za-z]{2,4}\b/g)) {
+  for (const [word] of left.matchAll(/(?<!\p{L}-)\b[A-Za-z]{2,4}\b/gu)) {
     if (Object.hasOwn(ZONES, word)) zones.unshift({ name: word === "AOE" ? "AoE" : word, zone: ZONES[word] });
     else if (TWO_ZONES.has(word)) unclear = word;
   }
+  // "5pm AEDST" names a zone, only not one of ours.
+  const odd = unclear || zones.length ? null : left.match(/(?:\d\s?[ap]\.?m\b\.?|\d[:.]\d\d|\bmidnight|\bnoon)\s*\(?([A-Z]{1,3}[SD]{1,2}T)\b/i)?.[1];
   // Times are read from what is left, or "UTC+05:30" would count as half past five.
-  return { zones, unclear: zones.length ? null : unclear, times: findTimes(left) };
+  return { zones, unclear: zones.length ? null : unclear, odd: odd === odd?.toUpperCase() ? odd : null, times: findTimes(left) };
 }
 
 function offsetMinutes(zone, year, month, day) {
@@ -107,13 +127,15 @@ function offsetMinutes(zone, year, month, day) {
   return m ? (m[1] === "+" ? 1 : -1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
 }
 
+const datesIn = (text) => findDates(text).dates.length;
+
 // One unit is a sentence, or one line such as a table row. Units are exact pieces of the page
 // text, so the page can find and highlight them.
-const NOT_AN_END = /(?:\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|no|vs|dr|prof|st|e\.g|i\.e|a\.m|p\.m)|\b[A-Z])\.$/i;
+const NOT_AN_END = /(?:\b(?:approx|incl|suppl?|ca|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|no|vs|dr|prof|st|e\.g|i\.e|a\.m|p\.m)|\b[A-Z])\.$/i;
 // "abstracts by 5 February 2027; decisions by 19 February 2027" is two statements, each with its own date.
 function clauses(unit) {
   const parts = unit.match(/\S[^;]*(?:;|$)/g) || [];
-  return parts.length > 1 && parts.every((p) => findDates(p).dates.length) ? parts : [unit];
+  return parts.length > 1 && parts.every((p) => datesIn(p)) ? parts : [unit];
 }
 export function unitsOf(text) {
   const units = [];
@@ -134,28 +156,36 @@ export function unitsOf(text) {
 }
 
 const KINDS = [
-  ["notification", /\bnotif|\bdecisions?\b|^(?!.*\b(?:submit(?!ter)\w*|submissions|must|due|send|with|until)\b).*\b(?:outcomes?|results?)\b[^.]{0,40}\b(?:communicated|sent|available|announced)\b/i], ["camera_ready", /\bcamera[- ]?ready\b|\bfinal (?:full )?(?:versions?|papers?|manuscripts?)\b/i], ["abstract", /\babstracts?\b/i],
+  ["notification", /\bnotif|\bdecisions?\b|\b(?:accept\w+|selection|review)\s+(?:notices?|letters?|e-?mails?|results?|outcomes?|announcements?)\b|^(?!.*\b(?:submit(?!ter)\w*|submissions|must|due|send|with|until)\b).*\b(?:outcomes?|results?)\b[^.]{0,40}\b(?:communicated|sent|available|announced)\b/i], ["camera_ready", /\bcamera[- ]?ready\b|\bfinal (?:full )?(?:versions?|papers?|manuscripts?|form)\b/i], ["abstract", /\babstracts?\b/i],
   ["grant", /\bgrants?\b|\bscholarships?\b/i], ["demo", /\bdemos?\b|\bdemonstrations?\b/i], ["poster", /\bposters?\b/i], ["tutorial", /\btutorials?\b/i],
   ["workshop", /\bworkshop proposals?\b/i], ["registration", /(?<!\bhave )\bregist(?:er|ered(?!\s+reports?\b)|ration)\b|\benrol(?:l?ment)\b/i], ["rebuttal", /\brebuttals?\b|\bauthor responses?\b/i],
   ["paper", /\bpapers?\b|\bmanuscripts?\b|\bsubmissions?\b|\bsubmit\b/i],
 ];
 export const kindsOf = (s) => KINDS.filter(([, re]) => re.test(s)).map(([kind]) => kind);
 export const kindOf = (s) => KINDS.find(([, re]) => re.test(s))?.[0] ?? null;
-const ROUND = /\b(?:round|cycle|phase|track)\s+(\d{1,2}|[ivx]+|one|two|three|[a-d])\b|\b(first|second|third|fall|spring|summer|winter)[- ](?:round|cycle|phase|stage|(?:submission )?deadline)\b/i;
+const ROUND = /\b(?:round|cycle|phase|stage|track)\s+(\d{1,2}|[ivx]+|one|two|three|[a-d])\b|\b(first|second|third|fall|spring|summer|winter)[- ](?:round|cycle|phase|stage|(?:submission )?deadline)\b/i;
 const qualifiers = (s) => {
-  const set = new Set((s.toLowerCase().match(/\b(?:short|long|industry|student|early|late|on-?site|artifact|supplementary|podium|oral|posters?|advance|standard|withdrawal|cancellation|refunds?)\b/g) || []).map((w) => w.replace(/^posters$/, "poster")));
+  const set = new Set((s.toLowerCase().match(/\b(?:short|long|industry|student|early|late|on-?site|artifact|supplementary|podium|oral|posters?|advance|standard|withdrawal|cancellation|refunds?|draft|preliminary|pdw|pre-?registration|(?:paper|manuscript|abstract|submission) updates?|resubmi\w+|(?:major|minor) revisions?)\b/g) || []).map((w) => w.replace(/(?<=^resubmi).+|s$/, "")));
   const round = s.match(ROUND);
   if (round) set.add((round[1] || round[2]).toLowerCase());
+  const order = s.match(/\b(first|second|third)\s+(?:(?!author)\w+\s+)?(?:notifications?|decisions?|submissions?|reviews?)\b/i);
+  if (order) set.add(order[1].toLowerCase());
   if (/\bproposals?\b/i.test(s)) set.add("proposal");
+  if (/\borgani[sz]ers? (?:(?:will be|are) )?(?:notif|informed)/i.test(s)) set.add("organizer"); // of a workshop, not the authors of its papers
+  // The author who has to register for a paper to be kept, and registration for everyone.
+  if (/\bregist/i.test(s) && /\b(?:authors?|presenters?|speakers?)\b/i.test(s)) set.add("author");
   // "Confirm that you take part, or withdraw the abstract" is another step than sending it in.
   if (/\bwithdraw/i.test(s) && !/\b(?:submi|upload|edit|chang|creat|updat|modif|revis)/i.test(s)) set.add("withdrawal");
   if (!/\bregist/i.test(s) && /\bconfirm\w*\s+(?:\w+\s+){0,3}(?:participation|attendance|presentation)\b/i.test(s)) set.add("confirmation");
+  if (/\baccepted (?:posters?|papers?|abstracts?|manuscripts?)\b/i.test(s) && kindOf(s) !== "notification") set.add("accepted");
   if (/\brevised (?:full )?(?:papers?|manuscripts?|versions?)\b/i.test(s)) set.add("revised"); // "revised deadline" is the same step on a new day
   return [...set].sort().join(" ");
 };
-const EXTENDED = /\b(?:extended|postponed|new deadline)\b/i;
+const EXTENDED = /\b(?:extended(?! (?:abstracts?|papers?|versions?|summar\w+)\b)|postponed|new deadline)\b/i;
 const CORRECTION = /\b(?:actually|correction|corrected|no longer)\b/i;
-const OPENS = /\bopen(?:s|ing)?\b/i;
+const OPENS = /\b(?:re-?)?open(?:s|ing)?\b/i;
+// "Rubin, ELT, and EST" are telescopes: three capitals are a zone beside an hour or a word on dates.
+const ON_TIME = /\d[:.]\d\d|\d\s?[ap]\.?m\b|\b(?:dates?|deadlines?|due|times|midnight|noon|AoE|UTC|GMT|earth)\b/i;
 const NOTE = /\b(?:deadlines?|dates?|times?|due|submissions?)\b/i;
 
 // "Every deadline is at 23:59 AoE" says nothing about the day decisions go out, and "submission
@@ -191,17 +221,23 @@ function readUnit(unit, page, label = "", at = page.units.indexOf(unit)) {
   const out = { dates: current, date, ...findZones(rest), zoneQuote: null, weekday: null };
   out.midnight = /\bmidnight\b/i.test(rest);
   if (date) out.weekday = unit.slice(0, date.index).match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s*(?:the\s+)?$/i)?.[1].toLowerCase() ?? null;
-  const said = { label, quote: unit };
+  const said = { label, quote: unit }, below = page.units[at + 1];
+  // "12 January 2027" / "(17:00 ET)": the hour of a date that stands alone, on the line under it.
+  if (date && !out.zones.length && !out.unclear && !out.times.length && below && isLone(unit) && isFiller(below) && !datesIn(below)) {
+    const hour = findZones(below);
+    if (hour.zones.length && hour.times.length) Object.assign(out, hour, { zoneQuote: below });
+  }
   out.deadline = isDeadline(said);
-  if (!out.zones.length && !out.unclear && page.notes.length) {
+  if (!out.zones.length && !out.unclear && !out.odd && page.notes.length) {
     const notes = page.notes.filter((n) => noteReaches(n, at, page) && noteCovers(n.unit, said));
     if (notes.length) {
       out.zones = notes.flatMap((n) => n.zones);
       out.zoneQuote = notes[0].unit;
       if (!out.times.length && !out.midnight) out.times = notes[0].times;
-    } else out.elsewhere = "zone_for_others";
+    // "All dates refer to AoE" under another heading may well mean this date, so the remark only says what the page says.
+    } else [out.elsewhere, out.zoneLine] = !out.deadline && page.notes.some((n) => noteReaches(n, at, page) && /\b(?:deadlines?|due|submissions?)\b/i.test(n.unit)) ? ["zone_for_others"] : ["zone_elsewhere", page.notes[0].unit];
   }
-  if (!out.zones.length && !out.elsewhere && page.zoned) out.elsewhere = "zone_elsewhere";
+  if (!out.zones.length && !out.elsewhere && page.zoned) [out.elsewhere, out.zoneLine] = ["zone_elsewhere", page.zoned];
   return out;
 }
 
@@ -217,14 +253,16 @@ const HELD = {
   year_missing: (x) => `"${x.date.text}" has no year.`,
   date_not_in_quote: (x) => `The sentence says ${x.date.text}, not ${x.claimed || "the date given"}.`,
   date_alone: (x) => `The page puts this date on a line of its own, and it is not clear what the date is for.${x.between ? ` Around it the page says: ${x.between}` : ""}`,
+  not_sure: () => "This line does not say for certain that something is due on this day.",
   no_name: () => "What this date is for is not confirmed. Read the sentence.",
   label_mismatch: () => "The sentence is about a different deadline than the label says.",
   weekday_mismatch: (x) => `${x.date.text} is a ${x.actual}, but the page gives another weekday.`,
   unclear_zone: (x) => `"${x.unclear}" names more than one time zone.`,
-  no_time_zone: () => "Neither the sentence nor the page names a time zone.",
+  no_time_zone: (x) => x.odd ? `"${x.odd}" is not a time zone that this check knows.` : "Neither the sentence nor the page names a time zone.",
   zone_for_others: () => "The page names a time zone for its deadlines, not for this date.",
-  zone_elsewhere: () => "The page names a time zone on another line, not for this date.",
-  no_hour: () => "The page gives no hour for this day.",
+  // A line with a date of its own is not quoted: its date would stand in the remark on this one.
+  zone_elsewhere: (x) => `The page names a time zone on another line${x.zoneLine && !datesIn(x.zoneLine) ? `: "${x.zoneLine.slice(0, 160)}"` : ", not for this date."}`,
+  no_hour: () => "The page gives no time for this day.",
   zones_disagree: () => "More than one time zone is given for this deadline.",
   unclear_time: () => "\"Midnight\" can mean the start or the end of that day.",
   impossible_time: () => "The time given does not exist.",
@@ -247,11 +285,16 @@ function settle(x, now) {
   if (!d.valid) return { reason: "impossible_date" };
   if (d.unclear) return { reason: "unclear_format" };
   if (!d.year) return { reason: "year_missing" };
-  const actual = WEEKDAYS[new Date(Date.UTC(d.year, d.month - 1, d.day)).getUTCDay()];
+  const actual = WEEKDAYS[new Date(dayOf(d)).getUTCDay()];
   if (x.weekday && !actual.toLowerCase().startsWith(x.weekday)) return { reason: "weekday_mismatch", actual };
   if (x.unclear) return { reason: "unclear_zone" };
-  if (!x.zones.length) return { reason: x.elsewhere || "no_time_zone" };
+  if (!x.zones.length) return { reason: (!x.odd && x.elsewhere) || "no_time_zone" };
   const offsets = new Set(x.zones.map((z) => offsetMinutes(z.zone, d.year, d.month, d.day)));
+  // "5:00 PM EST (22:00 UTC)": one moment in two zones.
+  if (offsets.size === 2 && x.times.length === 2 && !x.midnight && x.times.every((t) => t.valid)) {
+    const [p, q] = offsets, [t, u] = x.times.map((t) => t.h * 60 + t.min), own = [[p, q], [q, p]].find(([a, b]) => t - a === u - b)?.[0];
+    if (own !== undefined) return settle({ ...x, times: [x.times[0]], zones: x.zones.filter((z) => offsetMinutes(z.zone, d.year, d.month, d.day) === own) }, now);
+  }
   if (offsets.size > 1) return { reason: "zones_disagree" };
   if (x.midnight) return { reason: "unclear_time" };
   if (x.times.some((t) => !t.valid)) return { reason: "impossible_time" };
@@ -281,36 +324,46 @@ function eventOf(page) {
 const flat = (s) => s.toLowerCase().replace(/\s+/g, " ");
 export const sameEvent = (a, b) => a === b || (!!a.event && !!b.event && (flat(`${b.title} ${b.names}`).includes(flat(a.event)) || flat(`${a.title} ${a.names}`).includes(flat(b.event))));
 
+const LEAF = new RegExp(`^(?:${MONTH} \\d{1,2}(?: ?[-\u2013] ?\\d{1,2})?|\\d{1,2} ${MONTH}) 20\\d\\d$`, "i");
 export function preparePage(raw) {
   const names = (raw.headings || []).filter((h) => h.level === 1).map((h) => h.text).join(" ");
   const lines = raw.text.split("\n"), units = [], under = [], from = [], heads = new Map(), rest = [...(raw.headings || [])];
-  let path = [];
+  let path = [], ends = [];
+  // "April" / "16" / "2027": the leaf of a calendar, a date in three lines.
+  lines.forEach((_, n) => { const leaf = lines.slice(n, n + 3); if (leaf.length === 3 && leaf.every(Boolean) && LEAF.test(leaf.join(" "))) lines.splice(n, 3, leaf.join(" "), "", ""); });
+  const inTable = tableDates(raw.tables), split = new Set(inTable.flatMap(({ from: a, to: b }) => [...Array(b - a + 1).keys()].map((k) => a + k)));
   lines.forEach((line, n) => {
+    // The title of a card ends with the card (page-text.js), and what stood over the card goes on.
+    for (const [h, before] of [...ends].reverse()) if (n > h.end) path = path.flatMap((p) => (p === h ? before : [p]));
     const next = rest.findIndex((h) => (h.line === undefined ? h.text === line : h.line === n));
-    if (next >= 0) { const h = rest.splice(0, next + 1).at(-1); path = [...path.filter((p) => p.level < h.level), h]; }
-    for (const u of unitsOf(line)) { if (next >= 0) heads.set(units.length, path.at(-1).level); units.push(u); under.push(path); from.push(n); }
+    if (next >= 0) { const h = rest.splice(0, next + 1).at(-1); if (h.end !== undefined) ends.push([h, path.filter((p) => p.level >= h.level)]); path = [...path.filter((p) => p.level < h.level), h]; }
+    for (const u of split.has(n) ? line.split(/\s*\|\s*/).filter(Boolean) : unitsOf(line)) { if (next >= 0) heads.set(units.length, path.at(-1).level); units.push(u); under.push(path); from.push(n); }
   });
   // Page-wide lines such as "All deadlines are 23:59 AoE", which name no date of their own.
-  const notes = units.map((unit, at) => ({ unit, at })).filter(({ unit, at }) => (NOTE.test(unit) || (heads.has(at) && /\([^)]*\)$/.test(unit))) && !findDates(unit).dates.length).map((n) => ({ ...n, ...findZones(n.unit) })).filter((n) => n.zones.length);
+  const notes = units.map((unit, at) => ({ unit, at })).filter(({ unit, at }) => ((NOTE.test(unit) && ON_TIME.test(unit)) || (heads.has(at) && /\([^)]*\)$/.test(unit))) && !datesIn(unit)).map((n) => ({ ...n, ...findZones(n.unit) })).filter((n) => n.zones.length);
   // "01/08/2027" can be read two ways, unless the page's other dates of that form tell which one it uses.
   const ways = new Set([...raw.text.matchAll(/\b(\d{1,2})([/.])(\d{1,2})\2\d{4}(?!\d)/g)].flatMap((m) => (m[1] > 12 && m[3] <= 12 ? [true] : m[3] > 12 && m[1] <= 12 ? [false] : [])));
-  const zoned = units.some((u) => { const { zones, unclear } = findZones(u); return zones.length || unclear || /\btime ?zone\b/i.test(u); });
+  const zoned = units.find((u) => { const { zones, unclear } = findZones(u); return ((zones.length || unclear) && ON_TIME.test(u)) || /^(?!.*\byour time).*\btime ?zone\b/i.test(u); });
   const places = new Map();
   units.forEach((u, i) => { if (places.has(u)) places.get(u).push(i); else places.set(u, [i]); });
-  const [lone, weak] = loneDates(units, heads);
-  const page = { ...raw, names, event: eventOf(raw), units, under, from, notes, dayFirst: ways.size === 1 ? [...ways][0] : null, lone, weak, events: eventsOf(units, under), groups: groupsOf(units, under, lone), years: yearsOf(units, heads), places, zoned };
+  const [lone, weak] = loneDates(units, heads), titles = new Map(), said = new Map();
+  for (const [i, { name, title, list, over }] of boxedDates(units, from, heads, raw.blocks, lone)) if (over) titles.set(i, over); else if (!name) lone.set(i, null); else { lone.set(i, name[0]); said.set(i, name.map((j) => units[j]).join(list ? "; " : ": ")); titles.set(i, title); }
+  for (const { from: a, to: b, days } of inTable) {
+    let i = from.findIndex((n) => n >= a);
+    for (const { text, name } of days) { while (i < units.length && from[i] <= b && units[i] !== text) i++; if (from[i] <= b) { lone.set(i, -1); said.set(i, name); titles.set(i++, null); } }
+  }
+  const page = { ...raw, names, event: eventOf(raw), units, under, from, notes, dayFirst: ways.size === 1 ? [...ways][0] : null, lone, weak, titles, said, events: eventsOf(units, under), groups: groupsOf(units, under, lone), years: yearsOf(units, heads), places, zoned };
   // called: what a reader said each row is for, by its number.
   return Object.assign(page, { rows: rowsOf(page), called: new Map() });
 }
 
-// A date on a line of its own takes its name from the line before or after it: "Paper Deadline" / "5 March 2027",
-// or the other way round. In a list both neighbours are names, so the two ends of the list tell which way it runs.
-// A list whose ends do not tell runs the way the page's other lists do. When nothing tells, the date has no name
-// (null) and is held.
+// A date on a line of its own takes its name from the line before or after it: "Paper Deadline" / "5 March 2027". In a
+// list both are names, so its two ends, or the page's other lists, tell which way it runs. When nothing tells, the date
+// has no name (null) and is held.
 const FILLER = /\b(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\b|\b(?:at|by|on|the|until|before|noon|midnight|end of (?:the )?day|anywhere on earth|(?:pacific|eastern|central|mountain|central european|local) time)\b|\b[ap]\.?m\b/gi;
 const ZONE_WORD = new RegExp(`\\b(?:${[...Object.keys(ZONES), ...TWO_ZONES].join("|")})\\b`, "g");
 // "15 January 2027 (extended)": a word about the date, not its name.
-const STATE = /[([]\s*(?:closed|extended|new|updated|passed|over|final|firm|hard|strict|tentative|TBC)(?: deadline)?\s*!*[)\]]|\bEXTENDED\b/gi;
+const STATE = /[([]\s*(?:closed|extended|new|updated|passed|over|final|firm|hard|strict|tentative|TBC)(?: deadline)?\s*!*[)\]]|\bEXTENDED(?: to)?\b/gi;
 // "9 February 2027, 23:59 Hawaii": a place right behind the last hour of a day says where that hour is.
 const DAY_END = /\b(?:23:59(?::59)?|24:00|11:59(?::59)?\s*[Pp]\.?[Mm]\b\.?)\s*\(?(?:\p{Lu}\p{L}{2,20} ?){1,2}\)?\s*$/u;
 const isLone = (u) => { const { dates, rest } = findDates(u); return dates.length === 1 && !/\p{L}{2,}/u.test(rest.replace(STATE, " ").replace(DAY_END, " ").replace(FILLER, " ").replace(ZONE_WORD, " ")); };
@@ -319,10 +372,8 @@ const SAYS = /\b(?:is|are|was|were|has|have) (?:now |already |been )*(?:open|ope
 const BARE = /^\W*(?:deadlines?|event|milestone|activity|submissions?|registration|call for \w+)\W*$/i;
 // "Conference dates" over a day can be the name of that day.
 const EVENT_DATES = /\b(?:conference|event|meeting|congress|symposium|workshop|school|exhibition)s? dates?\b|\bvenue\b|\blocation\b|\bplace\b/i;
-const BUTTON = /^\W*(?:(?:submit|register|apply|upload|book)(?: (?:now|here|online|today|papers?|your \w+|an? \w+|(?:via|through|at|on) .{1,40}))?|(?:submission|registration|upload) (?:site|link|page|form|portal|system))\W*$/i;
-const isName = (u) => u.length <= 120 && !BUTTON.test(u) && !undated(u) && !(/[.!?]$/.test(u) && u.split(" ").length > 4) && !findDates(u).dates.length && (kindOf(u) !== null || DUE.test(u) || HAPPENS.test(u) || /\b(?:deadlines?|starts?|begins?|opens?|ends?)\b/i.test(u));
-// "19 February 2027" / "(10:00 CET) | Abstracts are available": one row of a table, cut after its date.
-const ROW_REST = /^\(?\d{1,2}(?::\d\d|\s?[ap]\.?m\b)[^|\n]{0,24}\|\s*\S/i;
+const BUTTON = /^\W*(?:(?:submit|register|apply|upload|book)(?: (?:now|here|online|today|papers?|your \w+|an? \w+|(?:via|through|at|on) .{1,40}))?|(?:submission|registration|upload) (?:site|link|page|form|portal|system)|(?:learn|read|find out|see|view) more|more (?:info\w*|details)|details|click here|add to calendar)\W*$/i;
+const isName = (u) => u.length <= 120 && !BUTTON.test(u) && !undated(u) && !(/[.!?]$/.test(u) && u.split(" ").length > 4) && !datesIn(u) && (kindOf(u) !== null || DUE.test(u) || HAPPENS.test(u) || /\b(?:deadlines?|starts?|begins?|opens?|ends?)\b/i.test(u));
 const isFiller = (u) => !/\p{L}{2,}/u.test(u.replace(CITY_TIME, " ").replace(FILLER, " ").replace(ZONE_WORD, " "));
 const LIST_TITLE = /\b(?:deadlines|dates|timeline|schedule|calendar)\b/i;
 // A line that names a step by itself: no title of a column, link of a menu or note about all of them.
@@ -331,8 +382,8 @@ const NO_STEP = /\d|\b(?:all|guidelines?|instructions?|templates?|polic\w+|porta
 // Three dates or more in a row and as many names in a row, or the names first: the two columns of a list. Nothing but
 // a heading or the end may stand after them, so none is left over, and the days run from early to late.
 function columns(units, heads) {
-  const out = [], day = (i) => i < units.length && !heads.has(i) && (isLone(units[i]) || (!findDates(units[i]).dates.length && units[i].length < 40 && NO_DATE_YET.test(units[i].trim())));
-  const word = (i) => i < units.length && !heads.has(i) && !day(i) && !findDates(units[i]).dates.length && /\p{L}{3}/u.test(units[i]) && units[i].length <= 80 && !/[.!?]$/.test(units[i]);
+  const out = [], day = (i) => i < units.length && !heads.has(i) && (isLone(units[i]) || (!datesIn(units[i]) && units[i].length < 40 && NO_DATE_YET.test(units[i].trim())));
+  const word = (i) => i < units.length && !heads.has(i) && !day(i) && !datesIn(units[i]) && /\p{L}{3}/u.test(units[i]) && units[i].length <= 80 && !/[.!?]$/.test(units[i]);
   const run = (i, is) => { let n = 0; while (is(i + n)) n++; return n; };
   for (let i = 1; i < units.length; i++) {
     const first = day(i) ? day : word(i) ? word : null;
@@ -346,7 +397,7 @@ function columns(units, heads) {
     if (!heads.has(top) || days.length < 2 || at.some((x) => !x.year || x.range) || late || [...Array(n).keys()].some((k) => !STEP.test(units[w + k]) || NO_STEP.test(units[w + k]))) continue;
     // The title says that a list of days follows, and no second row of days stands under the next heading. An answer to
     // the authors within two weeks tells of an old day and a new one side by side.
-    const time = (k) => Date.UTC(at[k].year, at[k].month - 1, at[k].day) / 86_400_000;
+    const time = (k) => dayOf(at[k]) / 86_400_000;
     if (!LIST_TITLE.test(units[top]) || EVENT_DATES.test(units[top]) || (day(end + 1) && day(end + 2))) continue;
     if (days.some((k, x) => x && kindOf(units[w + k]) === "notification" && time(x) - time(x - 1) <= 14)) continue;
     // Day after day: the days of the event beside the links of a menu.
@@ -359,18 +410,16 @@ function loneDates(units, heads) {
   // The nearest line that is more than an hour. "More info" is no name, but a name may stand behind it.
   const near = (i, step, tell) => {
     let close = true;
-    for (let j = i + step, n = 0; n < 3 && j >= 0 && j < units.length && !findDates(units[j]).dates.length; j += step, n++) {
+    for (let j = i + step, n = 0; n < 3 && j >= 0 && j < units.length && !datesIn(units[j]); j += step, n++) {
       if (step > 0 && heads.has(j) && !heads.has(i)) return null;
       // "15 January" / "Abstract" / "Up to 300 words." / "15 March": the heading may be the name of either date.
-      if (step < 0 && n > 0 && heads.has(j) && findDates(units[j - 1] || "").dates.length) return null;
+      if (step < 0 && n > 0 && heads.has(j) && datesIn(units[j - 1] || "")) return null;
       if (isName(units[j])) return tell ? close : j;
       if (!isFiller(units[j])) { close = false; if (units[j].length > 40) return null; }
     }
     return null;
   };
-  const row = (u = "") => u.includes(" | ") && findDates(u).dates.length > 0;
-  const cut = (i) => ROW_REST.test(units[i + 1] || "") && !findDates(units[i + 1]).dates.length && (row(units[i - 1]) || (row(units[i + 2]) && !isName(units[i - 1] || "")));
-  const list = [...units.keys()].filter((i) => isLone(units[i]) && !cut(i)).map((i) => ({ i, before: near(i, -1), after: near(i, 1) }));
+  const list = [...units.keys()].filter((i) => isLone(units[i])).map((i) => ({ i, before: near(i, -1), after: near(i, 1) }));
   const names = new Map(), chains = [], ways = new Set();
   for (let from = 0, to; from < list.length; from = to) {
     for (to = from + 1; to < list.length && list[to].before !== null && list[to].before === list[to - 1].after;) to++;
@@ -383,10 +432,9 @@ function loneDates(units, heads) {
     if (way && first.before !== last.after) ways.add(way);
     chains.push({ chain, way });
   }
-  // One list runs one way. When its parts tell both, a line of the block above would name the date below it: the end
-  // with no text beyond it decides, and when neither or both have none, no date of the list has a name.
+  // One list runs one way. When its parts tell both, the end with no text beyond it decides, or no date has a name.
   const headed = (from, to) => { for (let j = from + 1; j <= to; j++) if (heads.has(j)) return true; return false; };
-  const plain = (j) => j >= 0 && j < units.length && !heads.has(j) && !findDates(units[j]).dates.length;
+  const plain = (j) => j >= 0 && j < units.length && !heads.has(j) && !datesIn(units[j]);
   for (let from = 0, to; from < chains.length; from = to) {
     for (to = from + 1; to < chains.length && !headed(chains[to - 1].chain.at(-1).i, chains[to].chain[0].i); to++);
     const part = chains.slice(from, to);
@@ -396,20 +444,9 @@ function loneDates(units, heads) {
   }
   const usual = ways.size === 1 ? [...ways][0] : null;
   for (const { chain, way } of chains) if (way === "none") for (const d of chain) names.set(d.i, null); else for (const d of chain) names.set(d.i, way || usual ? d[way || usual] : null);
-  // "Paper Submission Deadline" as a heading, a line or two about it, then the date, and the next heading right after.
-  // The same lines can also run date, heading, sentence. The top of the list tells: there a date or the title of the
-  // whole list stands over the first name.
-  const lead = (i) => { for (let j = i - 1; j >= i - 3 && j >= 0 && !findDates(units[j]).dates.length; j--) if (heads.has(j)) return j; return -1; };
-  for (let from = 0, to; from < list.length; from = to) {
-    for (to = from + 1; to < list.length && lead(list[to].i) === list[to - 1].i + 1;) to++;
-    const run = list.slice(from, to).map((d) => ({ i: d.i, at: lead(d.i) })), top = run[0].at, over = units[top - 1] || "";
-    if (run.length < 2 || top < 0 || heads.get(top) < heads.get(run[1].at) || LIST_TITLE.test(units[top]) || findDates(over).dates.length || UNSET.test(over)) continue;
-    for (const { i, at } of run) if (names.get(i) === null && isName(units[at])) names.set(i, at);
-  }
-  // Date, name, a line about it, date: the name stands between two dates and can be the name of either. Only the two
-  // ends of such a list tell. A name over its first date and none under its last tells that names come first, the
-  // other way round that they come after. When the ends do not tell, no date of the list has a name.
-  const look = (j) => heads.get(j) ?? 0, dated = (j) => findDates(units[j]).dates.length > 0, lines = (a, b) => [...Array(Math.max(0, b - a - 1)).keys()].map((k) => a + 1 + k);
+  // Date, name, a line about it, date: the name can be that of either date. A name over the first date and none under the
+  // last tells that names come first, the other way round that they come after. Otherwise no date of the list has one.
+  const look = (j) => heads.get(j) ?? 0, dated = (j) => datesIn(units[j]) > 0, lines = (a, b) => [...Array(Math.max(0, b - a - 1)).keys()].map((k) => a + 1 + k);
   // Under a heading, a line that is a name itself and no sentence: the heading may be the title of a section.
   const named = (j) => !heads.has(j) && isName(units[j]) && !/[.!?]$/.test(units[j]);
   // The name in the lines between two dates: their heading, or the first line that reads like one. -1: another list starts here, -2: under the title of a section.
@@ -448,7 +485,7 @@ function loneDates(units, heads) {
       // Right over the name stands a date that has no name of its own: the name can be that one's.
       if (isName(units[j]) && look(j) === style) { if (j && dated(j - 1) && !isName(findDates(units[j - 1]).rest.trim())) odd = true; else if (!style && j === run[0] - 1 && /^(?:submissions?|registration):?$/i.test(units[j])) bare = j; else if (SAYS.test(units[j]) || (!style && BARE.test(units[j]))) odd = true; else top = j; break; }
       if (style && named(j)) odd = inside = true;
-      if (heads.has(j) ? style && (look(j) === style || isName(units[j])) : !style && units[j].length <= 40) odd = true;
+      if (heads.has(j) ? style && (look(j) === style || isName(units[j])) : !style && units[j].length <= 40 && !isHour(units[j])) odd = true;
       if (heads.has(j)) break;
     }
     const next = [last + 1, last + 2, last + 3].filter((j) => j < units.length), stop = next.find((j) => dated(j)) ?? units.length;
@@ -466,21 +503,88 @@ function loneDates(units, heads) {
     if (j === null) continue;
     const up = [i - 1, i - 2, i - 3].find((k) => k < 0 || dated(k) || LIST_TITLE.test(units[k]) || isName(units[k])) ?? -1;
     const under = [i + 1, i + 2].find((k) => k < units.length && !isFiller(units[k].replace(/\d/g, " ")));
-    const both = j < i ? heads.has(j) && !heads.has(i) && heads.get(under) > heads.get(j) && isName(units[under]) : up >= 0 && !dated(up) && !LIST_TITLE.test(units[up]);
-    const beyond = j > i && heads.has(j) && (heads.get(j) < heads.get(i) || lines(i, j).some((k) => !isFiller(units[k])));
+    const both = j < i ? heads.has(j) && !heads.has(i) && heads.get(under) > heads.get(j) : up >= 0 && !dated(up) && !LIST_TITLE.test(units[up]);
     const q = [i + 1, i + 2, i + 3].find((k) => k < units.length && !isHour(units[k]));
     // A line over the date that names no date, or one with another short line in between that the date can be for.
     const loose = j < i && (SAYS.test(units[j]) || (!heads.has(j) && BARE.test(units[j])) || (!heads.has(j) && q !== undefined && isName(units[q]) && (heads.has(q + 1) || ![q + 1, q + 2].some((k) => k < units.length && (dated(k) || open(k))))) || lines(j, i).some((k) => !isFiller(units[k]) && units[k].length <= 40 && !/[.!?]$/.test(units[k])));
-    if (both || beyond || loose || (j > i ? !titled(i) : j > 0 && open(j - 1))) names.set(i, null);
+    if (both || loose || (j > i ? !titled(i) : j > 0 && open(j - 1))) names.set(i, null);
+  }
+  // "4 May 2027" / "Submission opens" / "18 May 2027" / "Decisions": each date is a heading with a line of its own under it.
+  // The first may say "Now open" instead. With a line between them and the heading above, that line would be the first name.
+  const at = [...heads.keys()].sort((a, b) => a - b);
+  for (let from = 0, to; from < at.length; from = to) {
+    for (to = from + 1; to < at.length && heads.get(at[to]) === heads.get(at[from]);) to++;
+    const run = at.slice(from, to), end = at[to] ?? units.length, own = (h, k) => (run[k + 1] ?? end) - h;
+    if (run.filter((h) => isLone(units[h])).length < 2 || (from > 0 && !(at[from - 1] === run[0] - 1 && heads.get(at[from - 1]) < heads.get(run[0]))) || !run.every((h, k) => own(h, k) > 1 && (k === run.length - 1 || own(h, k) <= 3) && !dated(h + 1))) continue;
+    for (const h of run) if (names.get(h) === null && isLone(units[h]) && isName(units[h + 1])) names.set(h, h + 1);
   }
   const weak = new Map();
-  for (const i of rows) if (!isLone(units[i])) { if (names.has(i) && dated(i)) weak.set(i, names.get(i)); names.delete(i); }
-  units.forEach((u, i) => { if (isLone(u) && cut(i)) names.set(i, i + 1); });
+  for (const i of rows) if (!isLone(units[i])) { if (names.has(i) && dated(i) && !inSentence(units[i])) weak.set(i, names.get(i)); names.delete(i); }
   for (const [i, j] of columns(units, heads)) names.set(i, j);
   return [names, weak];
 }
+// "Track | Abstract | Paper" over "Research | 1 February | 8 February": two days or more in one row, each named by its row
+// and its column. A row with a day that has no name over it stays one sentence, since the days can be an old and a new one.
+function tableDates(tables = []) {
+  const out = [], isDay = (c) => datesIn(c) === 1 && isLone(c);
+  for (const rows of tables) rows.forEach(([from, to, cells], r) => {
+    const at = [...cells.keys()].filter((c) => isDay(cells[c]));
+    if (at.length < 2 || cells.some((c, k) => datesIn(c) && !at.includes(k))) return;
+    // The names stand in the first row, in a row with nothing in its first cell, or in the row after another row of days.
+    const heads = rows.slice(0, r).filter(([, , row], k) => !k || !row[0] || rows[k - 1][2].some(isDay)).reverse();
+    const over = (c) => heads.map((row) => row[2][c] ?? "").find((t) => !datesIn(t) && !undated(t)), row = isDay(cells[0]) ? "" : cells[0];
+    const names = at.map((c) => over(c));
+    if (names.every((t) => /\p{L}{3}/u.test(t ?? "") && t.length <= 80) && new Set(names).size === names.length) out.push({ from, to, days: at.map((c, k) => ({ text: cells[c], name: [row, names[k]].filter(Boolean).join(": ") })) });
+  });
+  return out;
+}
+// "Submission" / "2 November 2026" in one box of the markup, a list item, a card or a row: what else the box says is the
+// name of its one date, whichever stands first. The line over a row of such boxes is their title.
+function boxedDates(units, from, heads, blocks, lone) {
+  const out = new Map(), at = new Map(), dated = (j) => datesIn(units[j]) > 0;
+  from.forEach((line, j) => { if (at.has(line)) at.get(line).push(j); else at.set(line, [j]); });
+  const boxes = (blocks || []).map(([a, b]) => [...Array(b - a + 1).keys()].flatMap((n) => at.get(a + n) || [])).sort((x, y) => x.length - y.length);
+  const text = (u) => /\p{L}{2}/u.test(u) && !isFiller(u.replace(/\d/g, " ")) && !BUTTON.test(u) && !MARK.test(u) && !LIST_TITLE.test(u);
+  const inBox = new Map();
+  for (const box of boxes) {
+    const [i, second] = box.filter(dated);
+    if (i === undefined || second !== undefined || (out.has(i) && !out.get(i).bare) || !isLone(units[i]) || heads.has(i)) continue;
+    const rest = box.filter((j) => j !== i && text(units[j]));
+    if (!rest.length) continue;
+    const names = rest.filter((j) => isName(units[j])), name = names.length ? names : rest.length === 1 && units[rest[0]].length <= 160 ? rest : [], bare = name.length === 1 && !ownWords(units[name[0]]).length;
+    // "Games" / "Deadline" / "23 February 2027": the lines before say of what. When this box has none, a larger one may.
+    if (name.length && name.every((j) => j < i) && !ownWords(units[name.at(-1)]).length) name.splice(0, name.length - 1, ...rest.filter((j) => j < name.at(-1) && units[j].length <= 80 && !/[.?]$/.test(units[j])));
+    // A box with more in it than a date and its name is a section, not an entry.
+    if (!name.length || name.length > 3 || (name.length > 2 && name.at(-1) > i) || rest.length > 3 || rest.some((j) => undated(units[j]))) continue;
+    if (out.has(i) && name.length < 2) continue;
+    out.set(i, { name, title: null, first: box[0], bare: bare && name.length < 2 });
+    for (const j of box) inBox.set(j, i);
+  }
+  // "15 January 2027" over a list, "Notification: 15 March" / "New papers" / "Posters": under "Deadlines" all of them are due
+  // that day. Under any other heading the date has no name, and no line of the next entry is one.
+  for (const box of boxes) {
+    const i = box[0], rest = box.slice(1).filter((j) => !dated(j));
+    if (box.length < 3 || out.has(i) || !isLone(units[i]) || heads.has(i) || !rest.length || box.length === rest.length + 1 || box.length > 9 || rest.some((j) => heads.has(j) || !text(units[j]) || undated(units[j]) || units[j].length > 60 || /[.!?]$/.test(units[j])) || box.slice(1).some((j) => dated(j) && isLone(units[j]))) continue;
+    const head = [...heads.keys()].filter((h) => h < i).at(-1);
+    out.set(i, { name: /\b(?:deadlines?|due)\b/i.test(units[head] ?? "") ? rest : null, list: true, title: null, first: i });
+  }
+  for (const [i, d] of [...out].sort((a, b) => a[0] - b[0])) {
+    const j = d.first - 1, u = units[j] ?? "";
+    if (d.list) continue;
+    if (inBox.has(j)) d.title = out.get(inBox.get(j)).title;
+    else if (j >= 0 && !heads.has(j) && !dated(j) && u.length <= 80 && /\p{L}{3}/u.test(u) && !/[.!?]$|\b(?:open|closed)\b/i.test(u) && !undated(u) && !SOON.test(u) && !undated(units[j - 1] ?? "") && text(u) && (boxes.find((box) => box.includes(j)) ?? [d.first]).includes(d.first)) d.title = u.replace(/:$/, "");
+  }
+  // "Due 25 January 2027" over "Main track" in one card: the title says what is due, not the line before the card.
+  for (const box of boxes) {
+    const [i, more] = box.filter(dated), [h] = box.filter((j) => heads.has(j));
+    if (more === undefined && h > i && !out.has(i) && !lone.has(i) && !ownWords(lineName(units[i])).length) out.set(i, { over: units[h] });
+  }
+  // The line before the date is no name of it when it stands in an entry of its own.
+  for (const [i, j] of lone) if (j !== null && j < i && !out.has(i) && boxes.some((box) => box.length > 1 && box.includes(j) && !box.includes(i))) lone.set(i, null);
+  return out;
+}
 // A unit with the name its date goes by.
-const nameAt = (page, i) => (page.lone.has(i) ? (page.more?.has(i) ? page.more.get(i) : page.units[page.lone.get(i)]) ?? null : undefined);
+const nameAt = (page, i) => (page.lone.has(i) ? page.said.get(i) ?? page.units[page.lone.get(i)] ?? null : undefined);
 const saying = (page, i) => (nameAt(page, i) ? `${nameAt(page, i)}: ${page.units[i]}` : page.units[i]);
 
 // "Nov (TBD): Notification" gives no day. It names no other line's date and heads no list.
@@ -488,99 +592,104 @@ const UNSET = /\bto be (?:announced|confirmed|determined)\b|\bTB[ACD]\b/i;
 const NO_DAY = new RegExp(`[:|\\u2013-]\\s*(?:TB[ACD]|to be \\w+)[\\s.)]*$`, "i");
 const NO_DAY_FIRST = new RegExp(`^(?:(?:${MONTH})\\b\\.?\\s*(?:\\([^)]*)?)?(?:TB[ACD]|to be (?:announced|confirmed|determined))\\b`, "i");
 const NO_DATE_YET = new RegExp(`^(?:open|closed|rolling(?: basis)?|ongoing|passed|coming soon|to follow|n/a|soon|(?:(?:early|mid|late|end of|beginning of)[ -]?)?(?:${MONTH}\\.?(?: ?[/\u2013-] ?${MONTH}\\.?)?|spring|summer|autumn|fall|winter|q[1-4])(?: 20\\d\\d)?(?: \\([a-z]{1,12}\\))?)[.!]?$`, "i");
+// "mid - June 2027: Authors notified", "Review outcomes: June 2027".
+const PART = "(?:(?:early|mid|late|end|beginning)(?: of)?[ -]*)?", MONTH_ONLY = new RegExp(`^${PART}${MONTH}\\.? 20\\d\\d:\\s|:\\s*${PART}${MONTH}\\.? 20\\d\\d$`, "i");
 // A line that stands where a date would and gives no day.
 const undated = (u) => UNSET.test(u) || unset(u) || (u.length < 60 && NO_DATE_YET.test(u.trim()));
-const unset = (u) => NO_DAY_FIRST.test(u) || (UNSET.test(noted(u)) && NO_DAY.test(noted(u).trim()));
+const unset = (u) => NO_DAY_FIRST.test(u) || MONTH_ONLY.test(u) || (UNSET.test(noted(u)) && NO_DAY.test(noted(u).trim()));
 // "Notification of acceptance (TBA)" is an entry of the list, "Demo track (chairs TBD)" a name over the lines below it.
 const entry = (u) => UNSET.test(u) && !unset(u) && !/\btracks?\b|\b(?:papers|workshops|tutorials|sessions|posters|demos)\s*$/i.test(noted(u).trim()) && (kindOf(noted(u)) !== null || /\bdeadlines?\b/i.test(noted(u)));
 
-// "2026" and "2027", each alone on a line between the dates of one list, are the years of the dates below them. One
-// such line is not enough: it can be the year of the event. The first may not follow a date, or the years stand below
-// their dates, and the months may not run backwards, or a year is missing. The same line under both years means two
-// editions, and the papers of 2027 may be due in 2026.
+// "All dates are in 2027." holds for every date without a year, as long as no date on the page has another one.
+const ALL_DATES = /(?<!\bnot )\ball (?:[\w-]+ ){0,3}(?:dates|deadlines) (?:[\w-]+ )?(?:are|fall|refer to) (?:in |to )?(?:the year )?(20\d\d)\b/i;
+// "2026" and "2027", each alone on a line between the dates of one list, are the years of the dates below them. One such
+// line can be the year of the event. The months may not run backwards, or a year is missing. The same line under both
+// years means two editions, and the papers of 2027 may be due in 2026.
 const YEAR_LINE = /^(20\d\d):?$/;
 function yearsOf(units, heads) {
   const out = new Map();
   const yearAt = (n) => Number(YEAR_LINE.exec(units[n] || "")?.[1]) || null;
   for (let n = 0; n < units.length; n++) {
-    if (!yearAt(n) || findDates(units[n - 1] || "").dates.length) continue;
+    if (!yearAt(n) || datesIn(units[n - 1] || "")) continue;
     const found = [], said = new Map();
     let year = yearAt(n), years = 1, month = 0, i = n + 1, sound = true;
+    const once = (line) => { if ((said.get(line) ?? year) !== year) sound = false; said.set(line, year); };
+    // Under headings that are years, "18 February" and its name can be two lines.
+    const beside = (k) => heads.has(n) && [k - 1, k + 1].some((m) => m > n && m < units.length && !yearAt(m) && (isLone(units[m]) || undated(units[m])));
     for (; i < units.length && (!heads.has(i) || yearAt(i)); i++) {
       const next = yearAt(i), { dates } = findDates(units[i]);
       if (next) { if (next !== year + 1 || !month) sound = false; [year, month] = [next, 0]; years++; continue; }
-      if (!dates.length && !unset(units[i])) break;
+      if (!dates.length && !unset(units[i])) { if (undated(units[i])) continue; if (!beside(i)) break; once(units[i]); continue; }
       if (!dates.length) continue;
       if (dates.some((d) => d.year) || dates[0].month < month || dates.at(-1).month < dates[0].month) sound = false;
       month = dates.at(-1).month;
-      const { rest } = findDates(units[i]), line = [kindOf(rest), ...ownWords(rest).sort()].join(" ");
-      if ((said.get(line) ?? year) !== year) sound = false;
-      said.set(line, year);
+      const { rest } = findDates(units[i]);
+      if (!isLone(units[i]) || !heads.has(n)) once([kindOf(rest), ...ownWords(rest).sort()].join(" "));
       found.push([i, year]);
     }
     if (sound && years > 1 && month) for (const [k, y] of found) out.set(k, y);
     n = i - 1;
   }
+  const bare = (i) => { const { dates } = findDates(units[i]); return dates.length > 0 && !dates.some((d) => d.year); };
+  // "February 23" / "2027" / "Paper submission deadline": every date of the list has its year on the line below it.
+  for (let n = 0, end; n < units.length; n = end) {
+    const days = [];
+    let years = 0;
+    for (end = n; end === n || (end < units.length && !heads.has(end)); end++) if (yearAt(end)) years++; else if (bare(end)) days.push(isLone(units[end]) ? end : -1);
+    if (days.length > 1 && years === days.length && days.every((i) => i >= 0 && yearAt(i + 1))) for (const i of days) out.set(i, yearAt(i + 1));
+  }
+  const all = units.find((u) => ALL_DATES.test(u)), year = Number(ALL_DATES.exec(all)?.[1]);
+  if (all && units.every((u) => findDates(u).dates.every((d) => !d.year || d.year === year))) { out.said = all.slice(0, 160); units.forEach((u, i) => { if (bare(i)) out.set(i, year); }); }
   return out;
 }
 
 // "Programme released mid-May 2027", and "Tutorial proposals: Closed" over "Panel proposals: February 1", are entries of
 // a list, with a word for the day. "Cycle 1 (closed)" over its own dates is the name of the lines under it.
 const NAMED_PART = /\b(?:round|cycle|phase|stage|track|wave|batch|call)s?\b/i;
-const SOON = new RegExp(`\\b(?:early|mid|late)[ -](?:${MONTH})\\b`, "i");
+const SOON = new RegExp(`\\b(?:early|mid|late|(?:end|beginning)(?: of)?)[ -](?:${MONTH})\\b`, "i");
 const spoken = (u, next) => {
   const last = u.match(/(?<!\p{L})(\p{L}{4,}):?\s+\(?closed\)?[.!]?$/iu)?.[1];
   return !NAMED_PART.test(u) && (SOON.test(u) || (!!last && next.toLowerCase().split(/[^\p{L}]+/u).includes(last.toLowerCase())));
 };
+const titleAt = (page, i) => (page.lone.has(i) && !page.titles.has(i) ? null : groupAt(page, i));
 // The plain line over a few dated lines: "Posters" / "Jan. 21 Submission due" / "Feb. 18 Notification".
-const groupAt = (page, i) => page.groups[i];
+const groupAt = (page, i) => (page.titles.has(i) ? page.titles.get(i) : page.groups[i]);
 function groupsOf(units, under, lone) {
   const out = [];
   units.forEach((_, i) => {
     const u = units[i - 1], head = under[i].at(-1);
-    out.push(!i || lone.has(i - 1) || under[i - 1].at(-1) !== head ? null : findDates(u).dates.length || unset(u) || entry(u) || spoken(u, units[i]) ? out[i - 1]
+    out.push(!i || lone.has(i - 1) || under[i - 1].at(-1) !== head ? null : datesIn(u) || unset(u) || entry(u) || spoken(u, units[i]) ? out[i - 1]
       : u.length <= 80 && !/^[(*]|[.!?]$/.test(u) && /\p{L}{3}/u.test(u) && u !== head?.text ? u.replace(/:$/, "") : null);
+  });
+  // "Papers 1 May" / "DEADLINE" / "Notification 1 June" / "NOTIFICATION": in a list that starts with a date and ends with
+  // such a line, each of them belongs to the date over it and is no title of the next.
+  const dated = (i) => datesIn(units[i] ?? "") > 0, word = (i) => under[i]?.at(-1) === under[i - 1]?.at(-1) && !dated(i) && units[i]?.length <= 40;
+  units.forEach((_, i) => {
+    if (!dated(i) || out[i] || dated(i - 1)) return;
+    let k = i;
+    while (word(k + 1) && dated(k + 2) && under[k + 2].at(-1) === under[i].at(-1)) k += 2;
+    if (k > i && word(k + 1)) for (; k > i; k -= 2) out[k] = null;
   });
   return out;
 }
 
-// "October 1, 2026" / "Abstract deadline" / "Deadline for exhibitors" / "Deadline for all payments. No refunds after
-// this date.": the first line names the date, and every other line of the block that something is due by has the same
-// day. The block ends at the next date on a line of its own or the next heading. Nothing marks the end of the last one,
-// so there the first line that is no deadline ends it.
-const THIS_DATE = /\b(?:after|by|before|on|until) this date\b/i;
-// Only the forms that name one thing due: "Poster submission deadline", "Deadline for payments", "Submit booth plans",
-// "Assets required." A line can put its own day off in endless ways ("due a week later", "deadline: June"), and a
-// title of the next list ends in a plural.
-const NAMES_DUE = /^(?!no\b)[^:]*\b(?:deadline|due|submission|closes|ends)$|^deadline (?:for|to)\b[^:]*$|^(?:submit|upload)\b[^:]*$|\brequired\.(?:\s|$)/i;
-// "Not required", "deadline (June)", "see the workshops for their deadline", "once accepted".
-const ELSE = new RegExp(`\\b(?:no|not|see|once|before|their|mid|${MONTH})\\b`, "i");
-const LATER = /\b(?:one|two|three|four|five|six|a|\d+)\s+(?:hours?|days?|weeks?|months?)\b|\bvar(?:y|ies)\b/i;
-const dueLine = (u) => u.length <= 300 && !UNSET.test(u) && !LATER.test(u) && !ELSE.test(u.replace(/[^.]*\bthis date\b[^.]*\.?/gi, "")) && (THIS_DATE.test(u) || NAMES_DUE.test(u) || NAMES_DUE.test(noted(u).replace(/[.\s]+$/, ""))) && !findDates(u).dates.length && !unset(u) && (THIS_DATE.test(u) || isDeadline({ label: "", quote: u }));
-function moreNames(page, i) {
-  const first = page.lone.get(i), out = [];
-  if (ROW_REST.test(page.units[first] || "")) return out;
-  if (!(first > i) || page.from[first] !== page.from[i] + 1) return out;
+// "October 1, 2026" / "Abstract deadline" / "Deadline for exhibitors" / "Deadline for all payments": the first line names
+// the date, and the others under it that say something is due are quoted beside it.
+const ALSO_DUE = /\b(?:deadline|due|required(?=\.?$)|submit|this date)\b(?!.*\bsubmissions?$)/i;
+function alsoDue(page, i) {
+  const first = page.lone.get(i);
+  if (!(first > i) || page.from[first] !== page.from[i] + 1) return [];
   let end = first + 1;
-  while (end < page.units.length && !page.lone.has(end) && page.under[end] === page.under[first]) end++;
-  const closed = page.lone.has(end);
-  for (let j = first + 1, to; j < end; j = to) {
-    for (to = j + 1; to < end && page.from[to] === page.from[j]; to++);
-    const line = page.units.slice(j, to).join(" ");
-    // What follows a month without a day, or "TBA", belongs to that.
-    if (undated(line)) break;
-    // "Paper submissions" right over the next date can be the title of the next list.
-    if (dueLine(line) && !(to === end && closed && /\bsubmissions?$/i.test(line))) out.push(line); else if (!closed) break;
-  }
-  return out;
+  while (page.units[end] !== undefined && page.under[end] === page.under[first] && !page.lone.has(end) && !undated(page.units[end])) end++;
+  return page.units.slice(first + 1, end).filter((u) => ALSO_DUE.test(u) && !datesIn(u) && !page.said.get(i)?.includes(u));
 }
 
 // Where a line stands when the page repeats it for other deadlines: "Camera-ready: April 2" under two calls.
 function placesOf(page, unit) {
   const out = [];
   (page.places.get(unit) || []).forEach((i) => {
-    const lone = page.lone.has(i), head = page.under[i].at(-1), group = lone ? null : groupAt(page, i);
-    const name = lone ? [head?.text, nameAt(page, i)].filter(Boolean).join(": ") : [head?.text, group].filter(Boolean).join(": ");
+    const lone = page.lone.has(i), head = page.under[i].findLast((h) => !squash(h.text).includes(unit)), group = titleAt(page, i);
+    const name = page.said.has(i) ? [...overName(page, i, page.said.get(i)), page.said.get(i)].join(": ") : lone ? [head?.text, nameAt(page, i)].filter(Boolean).join(": ") : [head?.text, group].filter(Boolean).join(": ");
     if (!out.length || (name && out[0].name && !out.some((p) => p.name === name) && (lone || group || out[0].level === head?.level))) out.push({ i, name, level: head?.level });
   });
   return out;
@@ -600,7 +709,7 @@ function sentenceWith(quote, page) {
       joined += ` ${page.units[j]}`;
       // A quote that runs over several sentences: use the only one that has a date.
       if (joined.includes(q)) {
-        const dated = page.units.slice(i, j + 1).filter((u) => findDates(u).dates.length && (q.includes(u) || u.includes(q.slice(0, 40)) || u.includes(q.slice(-40))));
+        const dated = page.units.slice(i, j + 1).filter((u) => datesIn(u) && (q.includes(u) || u.includes(q.slice(0, 40)) || u.includes(q.slice(-40))));
         return dated.length === 1 ? dated[0] : joined;
       }
     }
@@ -616,16 +725,16 @@ function otherTrack(a, b, page) {
   const x = cells(a), y = cells(b);
   if (x.length < 3 || x.length !== y.length) return false;
   return x.some((cell, i) => cell && y[i] && flat(cell) !== flat(y[i])
-    && page.units.some((u) => { const head = cells(u); return head.length === x.length && TRACKS.test(head[i]) && !findDates(u).dates.length; }));
+    && page.units.some((u) => { const head = cells(u); return head.length === x.length && TRACKS.test(head[i]) && !datesIn(u); }));
 }
 
 // Across pages of one event, a track's name counts only when a table lists it under a track heading.
 // A line is about that track when it stands in the row, or when the name is a whole part of its page's title.
 const trackCell = (u, page) => {
   const row = cells(u);
-  if (row.length < 3 || !findDates(u).dates.length) return null;
+  if (row.length < 3 || !datesIn(u)) return null;
   for (const v of page.units) {
-    const head = cells(v), i = head.length === row.length && !findDates(v).dates.length ? head.findIndex((c) => TRACKS.test(c)) : -1;
+    const head = cells(v), i = head.length === row.length && !datesIn(v) ? head.findIndex((c) => TRACKS.test(c)) : -1;
     if (i >= 0) return flat(row[i]) || null;
   }
   return null;
@@ -641,7 +750,8 @@ function trackOf(u, page, names) {
 // Headings that share a kind, or that speak of a change, may tell two dates for one deadline apart.
 const CALLS = [["paper", /\bpapers?\b/i], ["workshop", /\bworkshops?\b/i], ["tutorial", /\btutorials?\b/i], ["doctoral", /\bdoctoral\b/i], ["industry", /\bindustr(?:y|ial)\b/i],
   ["demo", /\bdemos?\b|\bdemonstrations?\b/i], ["poster", /\bposters?\b/i], ["late", /\bLBR\b|\blate[- ]breaking\b/i], ["student", /\bstudents?\b/i], ["competition", /\bcompetitions?\b|\bchallenges?\b/i],
-  ["arts", /\barts?\b/i], ["satellite", /\bsatellites?\b/i], ["panel", /\bpanels?\b/i], ["session", /\bspecial sessions?\b/i], ["journal", /\bjournals?\b/i], ["community", /\bcommunity\b/i]];
+  ["arts", /\barts?\b/i], ["satellite", /\bsatellites?\b/i], ["panel", /\bpanels?\b/i], ["session", /\bspecial sessions?\b/i], ["progress", /\bwork[- ]in[- ]progress\b|\bWiPs?\b/i], ["journal", /\bjournals?\b/i], ["community", /\bcommunity\b/i]];
+const callsIn = (text) => CALLS.filter(([, re]) => re.test(text)).map(([kind]) => kind);
 // "Regular Paper Submission" and "Work-in-Progress Paper Submission" in one list are two deadlines: each line has a
 // word of its own. A word on one side alone ("Paper submission", "Full paper submission") tells nothing apart, and
 // neither do sentences, which say one thing in many ways.
@@ -653,20 +763,22 @@ const ownWords = (text) => (noted(text).replace(CITY_TIME, " ").replace(FILLER, 
 // "Inform the Abstract team of the change" is not about an abstract.
 const TEAM = /\b(?:abstracts?|papers?|submissions?|registration|posters?|workshops?|tutorials?|demos?)\s+(?:teams?|offices?|committees?|desks?|chairs?)\b/gi;
 const noted = (s) => {
-  const bare = s.replace(/\([^()]*\)/g, " ");
+  // "If your abstract is accepted, register by 15 April" is about the registration.
+  const bare = s.replace(/\([^()]*\)/g, " ").replace(/^(?:if|once|when|after) (?:your|the|an?) (?:\w+ ){1,3}(?:is|are|has been|have been) accepted,/i, " ");
   return /\bsubmi|\bsen[dt]\b|\be-?mail/i.test(bare) ? bare : bare.replace(TEAM, " ");
 };
 // The words of a sentence are those of one line and not of the other: it names what sets the two apart.
 const wordsOver = (page, i) => ownWords([page.under[i].at(-1)?.text, groupAt(page, i)].filter(Boolean).join(" "));
 const WHOLE = /\b(?:all|every|each|any|both)\s+((?:[\w-]+\s+){0,2}?)(?:papers?|submissions?|tracks?|deadlines?|contributions?|manuscripts?)\b|\binclud\w+\s+(?:[\w-]+\s+){0,2}?(?:papers|workshops?|tracks?|posters?|demos?)\b/i;
 // "All papers" speaks for every line, "all workshop papers" for the workshops only.
-const forAll = (u) => { const m = WHOLE.exec(u); return !!m && !CALLS.some(([, re]) => re.test(m[1] || "")); };
+const forAll = (u) => { const m = WHOLE.exec(u); return !!m && !callsIn(m[1] || "").length; };
 const belongs = (said, one, other) => said.some((w) => one.includes(w) && !other.includes(w)) && !said.some((w) => other.includes(w) && !one.includes(w));
 const apart = (a, b) => a.some((w) => !b.includes(w)) && b.some((w) => !a.includes(w));
-const listed = (u) => {
-  const { dates, rest } = findDates(u), d = dates[0];
+const MARK = /^\W*(?:next|done|passed|past|upcoming|open|closed)$/i;
+const listed = (line) => {
+  const u = cells(line).filter((c, n) => !n || !MARK.test(c)).join(" | "), { dates, rest } = findDates(u), d = dates[0];
   // A table row may say "old" or "new" in a cell, so only its heading tells tracks apart (otherTrack).
-  return dates.length === 1 && cells(u).filter(Boolean).length < 3 && u.length <= 200 && !(/[.!?]$/.test(u) && !/[ap]\.m\.$/.test(u)) && (d.index < 4 || isFiller(rest.slice(d.index)));
+  return dates.length === 1 && cells(u).filter((c) => c && !(findTimes(c).length && isFiller(c.replace(/\d/g, " ")))).length < 3 && u.length <= 200 && !(/[.!?]$/.test(u) && !/[ap]\.m\.$/.test(u) && !/:\s*(?:\w+day,? *)?$/.test(rest.slice(0, d?.index))) && (d.index < 4 || isFiller(rest.slice(d.index)));
 };
 // "October announcement", "Dates at a glance", "Information for authors": the dates of a call told once more.
 const RETOLD = new RegExp(`\\b(?:announcements?|versions?|updates?|news|glance|overview|summary|dates|schedule|timeline|calendar|information(?= (?:for|on|about)\\b|\\W*$)|guide(?:lines)?|instructions|${MONTH})\\b`, "i");
@@ -674,14 +786,14 @@ const RETOLD = new RegExp(`\\b(?:announcements?|versions?|updates?|news|glance|o
 // that differ may be an old and a new list. With three that hold the same line, the page lists tracks.
 const wordsAt = (page, i) => {
   const line = (k) => squash(findDates(page.units[k]).rest).toLowerCase(), said = line(i), head = page.under[i].at(-1);
-  const groups = new Set([...page.units.keys()].filter((k) => page.under[k].at(-1) === head && line(k) === said && findDates(page.units[k]).dates.length).map((k) => groupAt(page, k)).filter(Boolean));
+  const groups = new Set([...page.units.keys()].filter((k) => page.under[k].at(-1) === head && line(k) === said && datesIn(page.units[k])).map((k) => groupAt(page, k)).filter(Boolean));
   return ownWords(`${findDates(saying(page, i)).rest} ${groups.size >= 3 && ![...groups].some((g) => RETOLD.test(g)) ? groupAt(page, i) : ""}`);
 };
 // One table of dates in parts, "Paper Submissions", "Workshops", "Reviewers": from three parts on, each has dates of its own.
 // With two, their names must be two kinds of call, since they may be an old and a new list.
 const tableParts = (page, head) => {
-  const parts = new Set([...page.units.keys()].filter((k) => page.under[k].at(-1) === head && page.units[k].includes(" | ") && findDates(page.units[k]).dates.length).map((k) => groupAt(page, k)).filter(Boolean));
-  const [x, y] = [...parts].map((p) => CALLS.filter(([, re]) => re.test(p)).map(([k]) => k));
+  const parts = new Set([...page.units.keys()].filter((k) => page.under[k].at(-1) === head && page.units[k].includes(" | ") && datesIn(page.units[k])).map((k) => groupAt(page, k)).filter(Boolean));
+  const [x, y] = [...parts].map((p) => callsIn(p));
   for (const p of parts) if (RETOLD.test(p)) parts.delete(p);
   return parts.size >= 3 || (parts.size === 2 && x.length && y.length && !x.some((k) => y.includes(k))) ? parts : new Set();
 };
@@ -692,18 +804,18 @@ const ORDER = /\b(?:first|second|third|final|last)\b/i;
 // From three on they are tracks when their names differ on both sides; two may be an old and a new list.
 const tracksUnder = (page, head, g, h) => {
   const dates = new Map();
-  for (const k of page.units.keys()) if (page.under[k].at(-1) === head && !page.lone.has(k) && groupAt(page, k) && findDates(page.units[k]).dates.length) dates.set(groupAt(page, k), (dates.get(groupAt(page, k)) || 0) + 1);
+  for (const k of page.units.keys()) if (page.under[k].at(-1) === head && titleAt(page, k) && datesIn(page.units[k])) dates.set(titleAt(page, k), (dates.get(titleAt(page, k)) || 0) + 1);
   if ([...dates.values()].filter((n) => n > 1).length < 3 || !(dates.get(g) > 1 && dates.get(h) > 1)) return false;
-  const [x, y] = [g, h].map((t) => CALLS.filter(([, re]) => re.test(t)).map(([k]) => k));
+  const [x, y] = [g, h].map(callsIn);
   if ([g, h].some((t) => RETOLD.test(t) || ORDER.test(t))) return false;
   return x.length > 0 && y.length > 0 && (!x.some((k) => y.includes(k)) || (apart(ownWords(g), ownWords(h)) && ![g, h].some((t) => AGAIN.test(t))));
 };
 const roundOf = (s) => { const m = ROUND.exec(s || ""); return m && (m[1] || m[2]).toLowerCase(); };
 const RENEWED = /\b(?:old|previous|original|former|current)\b/i;
 
-// Three parts of a page side by side that each list something due and an answer to it are its calls, whatever they are
-// named: "Doctoral Consortium", "Discovery Contest", "Hackathon". "How to submit" is not, nor is a part that tells a date in a sentence. A part is a heading,
-// or a plain line over its own dates; at tells which part a line is in.
+// Three parts of a page that each list something due and an answer to it are its calls, whatever they are named:
+// "Doctoral Consortium", "Discovery Contest". "How to submit" is not, nor is a part that tells a date in a sentence. A part
+// is a heading, or a plain line over its own dates; at tells which part a line is in.
 // "Papers are due by March 15" against "Papers: March 15" and "March 15 | Papers".
 const inSentence = (u) => { const [d] = findDates(u).dates; return !!d && (/^(?:by|on|until|before)\b/i.test(u) || d.index > 3) && !/[:|\u2013\u2014-]\W*$/.test(u.slice(0, d.index)); };
 const GUIDE = /\b(?:submi\w+|submit|format\w*|guid\w+|instructions?|polic\w+|rules|registration|program(?:me)?|dates|deadlines|overview|venue|fees|authors?|contacts?|templates?|notes?|faq|latex|easychair|cmt|openreview|camera)\b/i;
@@ -713,13 +825,13 @@ const areCalls = (page, x, y, at) => {
   const calls = new Map(), told = new Set();
   for (const k of page.units.keys()) {
     const part = at(k);
-    if (!part || findDates(page.units[k]).dates.length !== 1) continue;
+    if (!part || datesIn(page.units[k]) !== 1) continue;
     const said = saying(page, k), has = calls.get(part) || calls.set(part, new Set()).get(part);
-    if (kindOf(noted(said)) === "notification") has.add("answer"); else if (isDeadline({ label: "", quote: said })) has.add("due"); else continue;
-    if (inSentence(page.units[k])) told.add(part);
+    if (kindOf(noted(said)) === "notification") has.add("answer"); else if (asksFor(said)) has.add("due"); else continue;
+    if (!page.lone.has(k) && inSentence(page.units[k])) told.add(part);
   }
   if ([...calls].filter(([part, has]) => has.size === 2 && !RETOLD.test(part)).length < 3) return false;
-  const isCall = (t) => calls.get(t)?.size === 2 || (calls.has(t) && (CALLS.some(([k, re]) => !["paper", "student"].includes(k) && re.test(t)) || /\b(?:track|contests?|consortium|hackath?ons?|dissertations?)\b/i.test(t)));
+  const isCall = (t) => calls.get(t)?.size === 2 || (calls.has(t) && (callsIn(t).some((k) => !["paper", "student"].includes(k)) || /\b(?:track|contests?|consortium|hackath?ons?|dissertations?)\b/i.test(t)));
   return isCall(x) && isCall(y) && !(MAIN.test(x) && MAIN.test(y)) && ![x, y].some((t) => told.has(t)) && ![x, y].some((t) => GUIDE.test(t)) && ![x, y].some((t) => RETOLD.test(t) || ORDER.test(t) || AGAIN.test(t)) && apart(ownWords(x), ownWords(y));
 };
 const besides = (page, a, b) => {
@@ -731,83 +843,87 @@ const besides = (page, a, b) => {
 const LATE = /\blate[- ]breaking\b|\bLBRs?\b/i;
 const isLate = (page, i) => {
   if (/\b(?:regular|general|full|all)\b/i.test(page.units[i])) return false;
-  if (LATE.test([page.under[i].at(-1)?.text, groupAt(page, i), saying(page, i)].join(" "))) return true;
   const over = page.under[i].find((h) => LATE.test(h.text));
   return !!over && !page.under.some((path) => path.includes(over) && path.slice(path.indexOf(over) + 1).some((h) => LATE.test(h.text)));
 };
 
-// "Submission deadline: Nov. 15" says not of what. Where the list has the abstract on that day, it is the abstract's, and
-// says nothing about "Full paper: 31 Dec" there. Under the title "Abstract deadline: 15 Nov" it says nothing about a
-// date elsewhere either.
+// "Submission deadline: Nov. 15" says not of what. Where the list, or its title, has the abstract on that day, it is the
+// abstract's, and says nothing about "Full paper: 31 Dec".
 const saysWhat = (page, i) => ownWords(findDates(saying(page, i)).rest).length > 0;
 const nameless = (page, i, other) => listed(page.units[i]) && !saysWhat(page, i) && !qualifiers(saying(page, i)) && saysWhat(page, other)
-  && page.units.some((w, n) => n !== i && listed(w) && kindOf(noted(w)) === "abstract" && page.under[n].at(-1) === page.under[i].at(-1) && ((page.under[other].at(-1) === page.under[i].at(-1) && groupAt(page, other) === groupAt(page, i)) || w === page.under[i].at(-1)?.text) && !CALLS.some(([, re]) => re.test(w)) && kindOf(noted(page.units[other])) !== "abstract" && isDeadline({ label: "", quote: w }) && findDates(w).dates[0].year && same(findDates(w).dates[0], findDates(page.units[i]).dates[0]));
+  && page.units.some((w, n) => n !== i && listed(w) && kindOf(noted(w)) === "abstract" && page.under[n].at(-1) === page.under[i].at(-1) && ((page.under[other].at(-1) === page.under[i].at(-1) && groupAt(page, other) === groupAt(page, i)) || w === page.under[i].at(-1)?.text) && !callsIn(w).length && kindOf(noted(page.units[other])) !== "abstract" && asksFor(w) && findDates(w).dates[0].year && same(findDates(w).dates[0], findDates(page.units[i]).dates[0]));
 
 // The event has one registration, and "Posters and late-breaking results" is the posters' call too.
 const lateOnly = (page, i, j) => [i, j].every((n) => kindOf(noted(saying(page, n))) !== "registration")
   && [i, j].flatMap((n) => page.under[n]).every((h) => !LATE.test(h.text) || !/\b(?:and|or|including|posters?|demos?|papers?)\b|[&+/,]/i.test(h.text))
   && ![i, j].some((n) => inSentence(page.units[n]));
 
-// "EMI 2027" over "June 7-10, 2027 | Orlando" and "Pipelines 2027" over "August 7-11, 2027 | Louisville": a page that
-// lists events, each with a year in its name and days of its own right under it. Two are no list: one event that moved
-// looks the same.
+// "EMI 2027" over "June 7-10, 2027 | Orlando": a page that lists events, each with a year in its name and its days right
+// under it. Two are no list: one event that moved looks the same.
 const eventsOf = (units, under) => {
   const out = new Map();
   under.forEach((path, k) => {
     const h = path.at(-1), { dates } = h && units[k] === h.text && !out.has(h) ? findDates(units[k + 1] || "") : { dates: [] };
-    if (dates.length === 1 && dates[0].range && dates[0].year && dates[0].index < 4 && /\b20\d\d\b|\D20\d\d$/.test(h.text) && !findDates(h.text).dates.length && !DUE.test(h.text) && !/\b(?:phase|period|window|schedule|dates|cancel\w*|mov(?:ed?|es|ing)|relocat\w+|reschedul\w+)\b/i.test(h.text)) out.set(h, dates[0]);
+    if (dates.length === 1 && dates[0].range && dates[0].year && dates[0].index < 4 && /\b20\d\d\b|\D20\d\d$/.test(h.text) && !datesIn(h.text) && !DUE.test(h.text) && !/\b(?:phase|period|window|schedule|dates|cancel\w*|mov(?:ed?|es|ing)|relocat\w+|reschedul\w+)\b/i.test(h.text)) out.set(h, dates[0]);
   });
   for (const h of [...out.keys()]) if ([...out.keys()].filter((o) => o.level === h.level).length < 3) out.delete(h);
   return out;
 };
 const eventAt = (page, i) => { const head = [...(page.under[i] || [])].reverse().find((h) => page.events.has(h)); return head ? { head, day: page.events.get(head) } : null; };
+// One list from early to late. An answer to the authors between two things due, or a thing due between two answers, makes
+// them two steps when they have names of their own: "Call for submissions" / "Notification" / "Draft papers due".
+const twoSteps = (page, i, j) => {
+  const [from, to] = i < j ? [i, j] : [j, i];
+  if (page.units.some((u) => NEW_SCHEDULE.test(u) || (EXTENDED.test(u) && NOTE.test(u)))) return false;
+  if (page.under[i].at(-1) !== page.under[j].at(-1) || groupAt(page, i) !== groupAt(page, j) || page.lone.has(i) !== page.lone.has(j)) return false;
+  const rows = [...Array(to - from + 1).keys()].map((n) => from + n).filter((k) => datesIn(page.units[k]));
+  const days = rows.map((k) => { const d = findDates(page.units[k]).dates[0]; return d.year && d.valid ? dayOf(d) : NaN; });
+  if (!rows.every((k) => listed(page.units[k])) || !days.every((d, n) => !n || d >= days[n - 1])) return false;
+  const type = (k) => (kindOf(noted(saying(page, k))) === "notification" ? "answer" : asksFor(saying(page, k)) ? "due" : ""), words = (k) => { const { rest } = findDates(saying(page, k)); return [...new Set([...ownWords(rest), ...(rest.toLowerCase().match(/\b(?:final|initial)\b/g) || [])])].sort().join(" "); };
+  return !!type(i) && type(i) === type(j) && words(i) !== words(j) && rows.slice(1, -1).some((k) => type(k) && type(k) !== type(i));
+};
+// "Artifact registration (tool papers)" and "(non-tool papers)": the same line for two groups.
+const inBrackets = (page, k) => ownWords((saying(page, k).match(/\([^()]*\)/g) || []).join(" ").replace(/[()]/g, " "));
 // The heading that tells the two lines apart, "" when their own names do, or null when nothing does.
 function otherCall(i, j, page) {
   const a = page.under[i]?.at(-1), b = page.under[j]?.at(-1), changed = (t) => NEW_SCHEDULE.test(t) || EXTENDED.test(t) || CORRECTION.test(t) || RENEWED.test(t);
   if (i < 0) return null;
   const [e, f] = [i, j].map((k) => eventAt(page, k));
   if (e && f && e.head !== f.head && e.head.level === f.head.level && !same(e.day, f.day) && ![e, f].some((x) => changed(x.head.text) || RETOLD.test(x.head.text)) && apart(ownWords(e.head.text), ownWords(f.head.text))) return e.head.text;
-  const [g, h] = [i, j].map((k) => (page.lone.has(k) ? null : groupAt(page, k)));
+  const [g, h] = [i, j].map((k) => titleAt(page, k));
   if ([g, h].every((t) => t && !changed(t)) && roundOf(g) && roundOf(h) && roundOf(g) !== roundOf(h)) return g;
-  if (listed(page.units[i]) && listed(page.units[j]) && apart(wordsAt(page, i), wordsAt(page, j))) return "";
+  if (listed(page.units[i]) && listed(page.units[j])) {
+    // Cards side by side, each with its own name and day: "Technical papers: Paper deadline", "Technical papers: Upload deadline".
+    const [x, y] = [i, j].map((k) => [...new Set(ownWords(page.said.get(k) ?? ""))].sort().join(" "));
+    if (a === b && x && y && x !== y && ![saying(page, i), saying(page, j)].some(changed)) return "";
+    if (apart(wordsAt(page, i), wordsAt(page, j))) return "";
+    if (![page.units[i], page.units[j]].some(changed) && (twoSteps(page, i, j) || (a === b && groupAt(page, i) === groupAt(page, j) && apart(inBrackets(page, i), inBrackets(page, j))))) return "";
+  }
   if (g && h && g !== h && ![g, h].some(changed) && a === b && ([i, j].every((k) => tableParts(page, a).has(groupAt(page, k))) || tracksUnder(page, a, g, h))) return g;
-  if (isLate(page, i) !== isLate(page, j) && (!page.under[i].some((h) => LATE.test(h.text) && page.under[j].includes(h)) || !LATE.test(page.under[i][0].text) && [i, j].every((n) => /\b(?:dates|deadlines)\b/i.test(page.under[n].at(-1)?.text))) && lateOnly(page, i, j) && ![page.units[i], page.units[j]].some(changed)) return isLate(page, i) && a ? a.text : "";
-  if (g && h && g !== h && a === b && ![g, h, page.units[i], page.units[j]].some(changed) && areCalls(page, g, h, (k) => (page.under[k].at(-1) === a && !page.lone.has(k) ? groupAt(page, k) : null))) return g;
+  if (isLate(page, i) !== isLate(page, j) && !page.under[i].some((h) => LATE.test(h.text) && page.under[j].includes(h)) && lateOnly(page, i, j) && ![page.units[i], page.units[j]].some(changed)) return isLate(page, i) && a ? a.text : "";
+  if (g && h && g !== h && a === b && ![g, h, page.units[i], page.units[j]].some(changed) && areCalls(page, g, h, (k) => (page.under[k].at(-1) === a ? titleAt(page, k) : null))) return g;
   if (!a || !b || a === b || page.under[i].includes(b) || page.under[j].includes(a)) return null;
   if ([a.text, b.text, page.units[i], page.units[j]].some(changed)) return null;
   if (besides(page, a, b)) return a.text;
   if (roundOf(a.text) && roundOf(b.text)) return roundOf(a.text) === roundOf(b.text) ? null : a.text;
   // "Cycle 2" and "Posters" that each list a submission and a notification are two calls.
-  const lines = (h) => new Set([...page.units.keys()].filter((k) => page.under[k].at(-1) === h && findDates(page.units[k]).dates.length).map((k) => ownWords(findDates(page.units[k]).rest).join(" ")));
+  const lines = (h) => new Set([...page.units.keys()].filter((k) => page.under[k].at(-1) === h && datesIn(page.units[k])).map((k) => ownWords(findDates(page.units[k]).rest).join(" ")));
   const [own, their] = [a, b].map((h) => [...ownWords(h.text), roundOf(h.text)].filter(Boolean).join(" ")), both = lines(b);
   if (own && their && own !== their && [...lines(a)].filter((l) => both.has(l)).length > 1) return a.text;
   if (a.level !== b.level) return null;
-  const [x, y] = [a, b].map((t) => CALLS.filter(([, re]) => re.test(t.text)).map(([k]) => k));
+  const [x, y] = [a, b].map((t) => callsIn(t.text));
   return x.length > 0 && y.length > 0 && (!x.some((k) => y.includes(k)) || apart(ownWords(a.text), ownWords(b.text))) ? a.text : null;
 }
 
-// "Revised submission" after the first decisions, and "final notification" after the authors' answer, are
-// later steps, not newer dates. The page must show the step in between; without it both dates stay held.
-const REVISED = /\brevised\s+(?:submissions?|papers?|manuscripts?|versions?|reports?)\b(?!\s+(?:deadlines?|dates?|due)\b)/i;
-const NEW_SCHEDULE = /\b(?:revised|new|updated|changed|extended|postponed)\s+(?:\w+\s+)?(?:deadlines?|dates?|schedules?|timelines?|notifications?|decisions?)\b/i;
-function laterStep(a, b, track, sheets) {
-  const lines = sheets.flatMap((p) => p.units.filter((u) => !track.name || (track.of(u, p) ?? track.name) === track.name));
-  if (lines.some((u) => NEW_SCHEDULE.test(u) || ((EXTENDED.test(u) || CORRECTION.test(u)) && (NOTE.test(u) || findDates(u).dates.length)))) return false;
-  const [first, last] = a.day < b.day ? [a, b] : [b, a];
-  const between = (test) => lines.some((u) => { const { dates } = findDates(u); return dates.length === 1 && dates[0].valid && dates[0].year && test(u) && dayOf(dates[0]) > first.day && dayOf(dates[0]) < last.day; });
-  if (last.kind === "paper") return REVISED.test(last.unit) && !REVISED.test(first.unit) && between((u) => kindOf(u) === "notification");
-  return last.kind === "notification" && /\bfinal\b/i.test(last.unit) && !/\bfinal\b/i.test(first.unit) && between((u) => REVISED.test(u) || kindOf(u) === "rebuttal" || /\bauthor response\b/i.test(u));
-}
-const dayOf = (d) => Date.UTC(d.year, d.month - 1, d.day);
+const NEW_SCHEDULE = /\b(?:revised|new|updated|changed|extended(?!\s+(?:abstracts?|papers?|versions?|summar\w+)\b)|postponed)\s+(?:\w+\s+)?(?:deadlines?|dates?|schedules?|timelines?|notifications?|decisions?)\b/i;
 
 // "March 2, 2027: Abstract Submission Deadlines:" says on the next line whose deadlines they are.
 const ASIDE = /\d.*:\s*$/;
-const POSTED = /\b(?:posted|published|embargoed|appeared online)\b|^(?!.*\b(?:due|deadlines?|submit|submissions?|by|until|through|last day|clos\w+)\b).*\bcalls? for [\w-]+(?: [\w-]+)? (?:(?:was|is|has been) )?(?:sent|issued|circulated|distributed|announced|released|out)\b/i;
-const happens = (text) => POSTED.test(text) || !isDeadline({ label: "", quote: text });
-
-// "Presenting authors must register by April 16" beside "Presenting author registration": a day for them only.
-const GROUP = /\b(?:presenting|presenter|author|discussant|student|speaker|exhibitor)/gi;
-const forGroup = (u, row, own) => { const mine = own.toLowerCase(), its = row.toLowerCase(); return (u.toLowerCase().match(GROUP) || []).some((w) => its.includes(w) && !mine.includes(w)); };
+const POSTED = /\b(?:posted|published|embargoed|appeared online)\b|^(?!.*\b(?:due|deadlines?|submit|(?<!\bcalls? for (?:[\w-]+ ){0,3})submissions?|by|until|through|last day|clos\w+)\b).*\bcalls? for [\w-]+(?: [\w-]+){0,3} (?:(?:was|is|has been) )?(?:sent|issued|circulated|distributed|announced|released|out)\b/i;
+// "Call for Papers Updated 9 Dec 2026": the day the page was changed.
+const STAMP = /\b(?:last (?:updated|modified|revised|edited|changed)|updated)(?: on)?\W*$/i;
+const stamped = (u) => { const { dates, rest } = findDates(u); return dates.length === 1 && STAMP.test(rest.slice(0, dates[0].index).replace(/\b\w+day\b|\b(?:mon|tue|wed|thu|fri|sat|sun)\b/gi, " ").trimEnd()) && !/\b(?:deadlines?|due|submissions?|dates?)\b/i.test(rest); };
+const happens = (text) => POSTED.test(text) || stamped(text) || !asksFor(text);
 
 function disagreement(claim, unit, at, said, kind, mine, page, pages, now) {
   let calls = null;
@@ -817,7 +933,7 @@ function disagreement(claim, unit, at, said, kind, mine, page, pages, now) {
   const track = trackOf(unit, page, names);
   for (const other of event) {
     const here = other === page;
-    for (const [i, u, more] of [...[...other.units.entries()], ...(other.rows || []).filter((r) => r.more).map((r) => [r.i, other.units[r.i], r.more])]) {
+    for (const [i, u, more] of [...other.units.entries()].flatMap(([i, u]) => [[i, u], ...alsoDue(other, i).map((line) => [i, u, line])])) {
       const text = more ? `${more}: ${u}` : saying(other, i);
       if (u === unit || (here && (ASIDE.test(u) || ASIDE.test(unit))) || OPENS.test(text) || (here && otherTrack(unit, u, page))) continue;
       const theirTrack = here || !track ? null : trackOf(u, other, names);
@@ -833,21 +949,22 @@ function disagreement(claim, unit, at, said, kind, mine, page, pages, now) {
       }
       const theirs = readUnit(u, other, claim.label, i);
       if (theirs.dates.length !== 1 || !theirs.date.valid || theirs.date.range || theirs.date.unclear || !theirs.date.year) continue;
-      const days = Math.abs(Date.UTC(theirs.date.year, theirs.date.month - 1, theirs.date.day) - Date.UTC(mine.date.year, mine.date.month - 1, mine.date.day)) / 86_400_000;
+      const days = Math.abs(dayOf(theirs.date) - dayOf(mine.date)) / 86_400_000;
       if (days >= 300) continue; // last year's edition
       const settled = settle(theirs, now);
       const differs = days > 0 || (settled.start && mine.start && !settled.timeAssumed && !mine.timeAssumed && settled.start !== mine.start);
       if (!differs) continue;
-      const apart = here && !disputes ? otherCall(at, i, more ? { ...page, more: new Map([...(page.more || []), [i, more]]) } : page) : null;
+      // The day on which a piece of news or the call itself was posted is no other day for the deadline.
+      if (!disputes && !more && saysDue(other, i) === false) continue;
+      const apart = here && !disputes && !more ? otherCall(at, i, page) : null;
       if (apart !== null) { calls ||= apart; continue; }
       // "You have until December 14 to submit your paper" repeats the line "Full paper deadline | December 14", and
       // that line is about something else than this one.
-      if (here && !disputes && at >= 0 && !EXTENDED.test(u) && !NEW_SCHEDULE.test(u) && !forAll(u) && page.units.some((w, n) => n !== i && n !== at && listed(w) && belongs(ownWords(findDates(u).rest), [...ownWords(findDates(saying(page, n)).rest), ...wordsOver(page, n).filter((x) => CALLS.some(([, re]) => re.test(x)))], [...ownWords(findDates(saying(page, at)).rest), ...wordsOver(page, at)]) && kindOf(noted(saying(page, n))) === k && same(findDates(w).dates[0], theirs.date) && findDates(w).dates[0].year && (otherCall(at, n, page) !== null || forGroup(u, saying(page, n), said)))) continue;
+      if (here && !disputes && at >= 0 && !EXTENDED.test(u) && !NEW_SCHEDULE.test(u) && !forAll(u) && page.units.some((w, n) => n !== i && n !== at && listed(w) && belongs(ownWords(findDates(u).rest), [...ownWords(findDates(saying(page, n)).rest), ...wordsOver(page, n).filter((x) => callsIn(x).length)], [...ownWords(findDates(saying(page, at)).rest), ...wordsOver(page, at)]) && kindOf(noted(saying(page, n))) === k && same(findDates(w).dates[0], theirs.date) && (findDates(w).dates[0].year || page.years.has(n)) && otherCall(at, n, page) !== null)) continue;
       if (here && !disputes && at >= 0 && !EXTENDED.test(unit) && !EXTENDED.test(u) && (nameless(page, i, at) || nameless(page, at, i))) continue;
       if (here && EXTENDED.test(unit) && !EXTENDED.test(u)) continue;
       // An extension moves a date to a later day, so one that names an earlier day is about something else.
       if (here && EXTENDED.test(u) && !EXTENDED.test(unit) && dayOf(theirs.date) < dayOf(mine.date)) continue;
-      if (!disputes && days > 0 && laterStep({ unit, kind, day: dayOf(mine.date) }, { unit: u, kind: k, day: dayOf(theirs.date) }, { name: track, of: (l, p) => trackOf(l, p, names) }, here ? [page] : [page, other])) continue;
       const found = { url: other.url, quote: u, date: isoDate(theirs.date) };
       return { reason: here && EXTENDED.test(u) && !EXTENDED.test(unit) ? "replaced" : "sources_disagree", other: found };
     }
@@ -880,13 +997,13 @@ export function judge(claim, pages, now, at, repeated = at !== undefined) {
   if (!unit) {
     // An outdated quote is common, so name the page's own sentence when only one is about the same thing.
     const kind = kindOf(squash(claim.quote));
-    const about = kind ? page.units.filter((u) => kindOf(u) === kind && findDates(u).dates.length === 1) : [];
+    const about = kind ? page.units.filter((u) => kindOf(u) === kind && datesIn(u) === 1) : [];
     return verdict("quote_not_on_page", { instead: about.length === 1 ? about[0] : null });
   }
   const i = at ?? page.units.indexOf(unit), asked = kindOf(label);
   // Beside a date that stands alone, the page's own words are its name, not the model's.
   const named = nameAt(page, i);
-  if (named) label = named;
+  if (named) label = page.said.has(i) ? [...overName(page, i, named), named].join(": ").slice(0, 160) : named;
   const x = readUnit(unit, page, label, i);
   const s = settle(x, now);
   if (repeated) {
@@ -894,7 +1011,6 @@ export function judge(claim, pages, now, at, repeated = at !== undefined) {
     const own = named || lineName(unit) || label;
     label = named ? place : `${place}: ${own}`;
   }
-  if (page.more) place = label = page.more.get(i);
   const all = { ...x, ...s };
   if (["no_date_in_quote", "several_dates", "date_range", "impossible_date", "unclear_format", "year_missing"].includes(s.reason)) return verdict(s.reason, all, unit);
   if (claimed.slice(0, 10) !== isoDate(x.date)) return verdict("date_not_in_quote", all, unit);
@@ -903,9 +1019,10 @@ export function judge(claim, pages, now, at, repeated = at !== undefined) {
   if (at === undefined && !named && kind && asked && kind !== asked) return verdict("label_mismatch", all, unit);
   const clash = !OPENS.test(said) && disagreement({ label }, unit, i, said, kind, all, page, pages, now);
   // "Submission: 11 December" with "19 December" alone on the next line: most likely moved, and the page does not say so.
-  const next = i >= 0 && nameAt(page, i + 1) === null ? readUnit(page.units[i + 1], page).date : null;
+  // In a list of news, a day without a name stands over this line too.
+  const next = i >= 0 && nameAt(page, i + 1) === null && nameAt(page, i - 1) !== null ? readUnit(page.units[i + 1], page).date : null;
   if (next?.valid && next.year && !same(next, x.date)) return verdict("sources_disagree", { ...all, other: { url: page.url, quote: page.units[i + 1], date: isoDate(next) } }, unit);
-  if (clash?.calls && !place && !label.startsWith(clash.calls)) label = `${clash.calls}: ${label}`;
+  if (clash?.calls && !place && !label.includes(clash.calls)) label = `${clash.calls}: ${label}`;
   if (clash?.reason) return verdict(clash.reason, { ...all, ...clash }, unit);
   // The sentence proves the day, and no line gives it an hour in a time zone. The hour, if any, is the page's own.
   if (["no_time_zone", "zone_for_others", "zone_elsewhere", "no_hour"].includes(s.reason)) {
@@ -915,14 +1032,14 @@ export function judge(claim, pages, now, at, repeated = at !== undefined) {
     const t = x.times.length === 1 && x.times[0].valid && !x.midnight ? x.times[0] : null;
     return {
       id: idOf([page.url, unit, isoDate(x.date), "day", ...(place ? [place] : [])].join("|")), status: "day", label, event: page.event || page.title || null, date: isoDate(x.date),
-      weekday: WEEKDAYS[new Date(Date.UTC(x.date.year, x.date.month - 1, x.date.day)).getUTCDay()], ...(t ? { time: `${pad(t.h)}:${pad(t.min)}` } : {}),
-      quote: unit, ...(named ? { named } : {}), ...(page.years.has(i) ? { year_line: String(page.years.get(i)) } : {}), url: page.url, message: HELD[s.reason](),
+      weekday: WEEKDAYS[new Date(dayOf(x.date)).getUTCDay()], ...(t ? { time: `${pad(t.h)}:${pad(t.min)}` } : {}),
+      quote: unit, ...(named ? { named } : {}), ...(page.years.has(i) ? { year_line: page.years.said ?? String(page.years.get(i)) } : {}), url: page.url, message: HELD[s.reason](x),
     };
   }
   if (s.reason) return verdict(s.reason, all, unit);
   return {
     id: idOf([page.url, unit, s.start, ...(place ? [place] : [])].join("|")), status: "proven", label, event: page.event || page.title || null, date: isoDate(x.date), weekday: s.actual,
-    time: s.time, time_assumed: s.timeAssumed, zone: s.zone, start_utc: s.start, quote: unit, ...(named ? { named } : {}), ...(page.years.has(i) ? { year_line: String(page.years.get(i)) } : {}), ...(x.zoneQuote ? { zone_quote: x.zoneQuote } : {}), url: page.url,
+    time: s.time, time_assumed: s.timeAssumed, zone: s.zone, start_utc: s.start, quote: unit, ...(named ? { named } : {}), ...(page.years.has(i) ? { year_line: page.years.said ?? String(page.years.get(i)) } : {}), ...(x.zoneQuote ? { zone_quote: x.zoneQuote } : {}), url: page.url,
   };
 }
 
@@ -933,13 +1050,19 @@ function rowsOf(page) {
   for (const u of page.units) {
     if (seen.has(u)) continue;
     seen.add(u);
-    if (!findDates(u).dates.length) continue;
+    if (!datesIn(u)) continue;
     const places = placesOf(page, u);
     for (const { i } of places) rows.push({ i, repeated: places.length > 1 });
   }
   rows.sort((a, b) => a.i - b.i);
-  // They have the page's own words for a name, so no model is asked and the numbers it was given stay.
-  for (const { i, repeated } of [...rows]) for (const more of moreNames(page, i)) rows.push({ i, repeated, more });
+  let text = page.units.map((u) => findDates(u).rest).join("\n");
+  for (const re of ODD) text = text.replace(re, (all, ...args) => {
+    const d = oddDate(args.at(-1), all), i = text.slice(0, args.at(-3)).split("\n").length - 1;
+    if (d) rows.push({ i, odd: { claimed: d, quote: page.units.slice(i, i + all.split("\n").length).join(" ") } });
+    return d ? all.replace(/[^\n]/g, " ") : all;
+  });
+  const shown = new Set(page.units.flatMap((u) => findDates(u).dates.map(isoDate)));
+  for (const quote of page.unread ?? []) { const [d] = findDates(quote).dates, claimed = d?.valid && isoDate(d); if (claimed && !shown.has(claimed)) { shown.add(claimed); rows.push({ i: 0, odd: { claimed, quote, unread: true } }); } }
   return rows.map((r, n) => ({ row: n + 1, ...r }));
 }
 
@@ -950,7 +1073,7 @@ const HOUR = /(?:\b(?:at|by)\s+)?\b\d{1,2}(?::\d\d(?::\d\d)?(?:\s?[ap]\.?m\b\.?)
 const PLACE_TIME = /\b(?:[A-Z]\w+,?\s+){1,2}time\b/g;
 const lineName = (unit) => squash(findDates(unit).rest.replace(/\([^()]*\d(?::\d\d|\s?[ap]\.?m\b)[^()]*\)|\((?:[^()]*[\s,])?(?:AoE|anywhere on earth|UTC|GMT|CES?T|[ECMP][SD]?T)\b[^()]*\)/gi, " ").replace(/\b(?:mon|tues?|wed|thu|fri|sat|sun)[a-z]*\b\s+(?:through|to|\u2013|-)\s+[a-z]+\s+the\s+\d{1,2}(?:st|nd|rd|th)\b/gi, " ").replace(HOUR, " ").replace(PLACE_TIME, " ").replace(/\b(?:AoE|anywhere on earth)\b/gi, " ")
   .replace(/\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:mon|tue|wed|thu|fri|sat|sun)\b(?=\s*(?:[|,]|$))|\([\s,;:\u2013-]*\)/gi, " "))
-  .replace(/^(?:or|and|&)\s+\d{1,2}\b(?:,?\s*20\d\d)?/i, "").replace(/^[\s:,.|\-\u2013\u2014]+|(?:[\s:,.|\-\u2013\u2014]|\s(?:by|on|until|before|is|are|will be)(?![^\s:,.|]))+$/gi, "");
+  .replace(/^(?:or|and|&)\s+\d{1,2}\b(?:,?\s*20\d\d)?/i, "").replace(/^[\s:,.|\-\u2013\u2014\u00b7]+|(?:[\s:,.|\-\u2013\u2014\u00b7]|\s(?:by|on|until|before|is|are|will be)(?![^\s:,.|]))+$/gi, "");
 
 // A row's name in the page's own words: its line, under its heading when that says more than "Key dates".
 const PLAIN_HEAD = /\b(?:important|key|information|details|pacific|eastern|central|time|dates?|deadlines?|timeline|schedule|calendar|aoe|20\d\d|january|february|march|april|may|june|july|august|september|october|november|december)\b/gi;
@@ -960,23 +1083,29 @@ function ownNames(page, i, group) {
   // A workshop or a consortium has papers and a registration of its own, posters and demos hardly do.
   const call = CALLS.find(([k, re]) => ["poster", "demo", "tutorial"].includes(k) && re.test(group ?? ""))?.[1], own = page.units[i];
   if (!call || call.test(own)) return false;
-  return (kindOf(own) === "registration" || CALLS.some(([, re]) => re.test(own))) && page.units.some((u, k) => groupAt(page, k) === group && page.under[k].at(-1) === page.under[i].at(-1) && findDates(u).dates.length && call.test(u));
+  return (kindOf(own) === "registration" || callsIn(own).length) && page.units.some((u, k) => groupAt(page, k) === group && page.under[k].at(-1) === page.under[i].at(-1) && datesIn(u) && call.test(u));
 }
 function rowName(page, i) {
-  const own = lineName(page.units[i]), group = groupAt(page, i);
+  const own = lineName(page.units[i]);
   if (page.weak.get(i) === null) return "";
   if (!/\p{L}{3}/u.test(own)) return "";
-  const event = stems(`${page.title} ${page.event ?? ""}`), said = (t) => [...stems(t.replace(PLAIN_HEAD, " "))];
-  const over = (page.weak.has(i) ? [page.units[page.weak.get(i)]] : [page.under[i].at(-1)?.text, /^[(*]|\bvia\b/i.test(group ?? "") || ownNames(page, i, group) ? null : group])
-    .filter((t) => t && t.length <= 80 && !/ \|/.test(t) && !own.startsWith(t) && said(t).some((w) => !event.has(w)));
-  return [...over, own].join(": ").slice(0, 160);
+  // "The deadline for this is May 31": what it is for stands in the sentence before.
+  const before = page.units[i - 1] ?? "", points = /\b(?:this|these|it|that)\b/i.test(own) && !ownWords(own.replace(/\b(?:this|these|it|that)\b/gi, " ")).length;
+  return [...(points && page.under[i - 1] === page.under[i] && !datesIn(before) ? [before.replace(/[.:]$/, "").slice(0, 150 - own.length)] : overName(page, i, own)), own].join(": ").slice(0, 160);
+}
+function overName(page, i, own) {
+  // "Important Dates" as a plain line below the text of "For reviewers": the heading is not about these dates.
+  const head = page.under[i].at(-1), stale = head && !callsIn(head.text).length && !/\b(?:track|round|cycle|phase)/i.test(head.text) && page.units.some((u, k) => k < i && page.under[k].at(-1) === head && u !== head.text && /^(?:important|key) dates\b.{0,30}$/i.test(u) && !datesIn(u));
+  const group = groupAt(page, i), event = stems(`${page.title} ${page.event ?? ""}`), said = (t) => [...stems(t.replace(PLAIN_HEAD, " "))];
+  return (page.weak.has(i) ? [page.units[page.weak.get(i)]] : [stale ? null : head?.text, /^[(*]|\bvia\b/i.test(group ?? "") || ownNames(page, i, group) ? null : group])
+    .map((t) => t?.replace(/[\s:]+$/, "")).filter((t) => t && t.length <= 80 && !/ \|/.test(t) && !datesIn(t) && !own.startsWith(t) && said(t).some((w) => !event.has(w)));
 }
 
 // "Important Dates" or "deadline 4" for a row whose line has words of its own.
 const noName = (label, page, i) => { const own = squash(label).toLowerCase(); return /\p{L}{3}/u.test(lineName(page.units[i])) && (/^(?:deadline|date|row|item|entry)\s*#?\d+$/.test(own) || [...page.under[i].map((h) => h.text), groupAt(page, i)].some((t) => t && squash(t).replace(/[\s:]+$/, "").toLowerCase() === own)); };
 
 // The plain lines below a line that ends in a colon, up to the next date.
-const listUnder = (page, i) => { const end = page.units.findIndex((u, k) => k > i && findDates(u).dates.length); return page.units.slice(i + 1, end < 0 ? i + 8 : Math.min(end, i + 8)).join(" "); };
+const listUnder = (page, i) => { const end = page.units.findIndex((u, k) => k > i && datesIn(u)); return page.units.slice(i + 1, end < 0 ? i + 8 : Math.min(end, i + 8)).join(" "); };
 
 // Words of another section in a row's name: under "Call for Papers", "Call for Workshops: notification of decision".
 // A whole heading of another part of the page counts, and so do two or more words of one of its plain lines.
@@ -996,14 +1125,15 @@ function nextDoor(label, around, page, i) {
   return words.some((w) => !here.has(w)) && /\p{L}{3}/u.test(lineName(page.units[i])) && near.some((u) => u !== page.units[i] && words.every((w) => stems(u).has(w)));
 }
 
-const claimedOn = (page, i) => { const x = readUnit(page.units[i], page, "", i); return x.date?.year ? isoDate(x.date) : x.dates.map((d) => d.text).join(", "); };
+const claimedOn = (page, i) => { const x = readUnit(page.units[i], page, "", i); return x.date?.year ? (x.date.range ? [x.date.day, x.date.other].sort((a, b) => a - b).map((day) => isoDate({ ...x.date, day })).join(" to ") : isoDate(x.date)) : x.dates.map((d) => d.text).join(", "); };
 
 // The verdict on one row. name: {label, deadline} from the model, or nothing. A name that speaks of something
 // else than the line, its headings and the line before it is no name.
 export function judgeRow(row, page, pages, now, name) {
-  if (row.more) { const own = { ...page, more: new Map([[row.i, row.more]]) }; return { ...judge({ url: page.url, label: row.more, date: claimedOn(own, row.i), quote: page.units[row.i] }, pages.map((p) => (p === page ? own : p)), now, row.i, false), row: row.row }; }
+  if (row.odd) { const { claimed, quote, unread } = row.odd; return { id: idOf([page.url, quote, claimed, row.i].join("|")), row: row.row, unnamed: true, status: "held", label: "Name not confirmed", event: page.event || page.title || null, claimed, quote, url: page.url, reason: "no_name", message: unread ? "The page has this date only in a part that is hidden or was not read, so what it is for is not confirmed." : HELD.no_name() }; }
   const v = verdictOn(row, page, pages, now, name), next = page.units[row.i + 1] || "";
-  return SAME_DAY.test(next) && !findDates(next).dates.length ? { ...v, also: next } : v;
+  const also = SAME_DAY.test(next) && !datesIn(next) ? next : v.unnamed ? "" : alsoDue(page, row.i).join(" ");
+  return also ? { ...v, also } : v;
 }
 // "Papers are due by May 3. At the same time, registration is required": the second sentence is shown with the first.
 const SAME_DAY = /^(?:at the same time|(?:by|on) the same (?:day|date|deadline))\b/i;
@@ -1011,14 +1141,18 @@ function verdictOn(row, page, pages, now, name = page.called.get(row.row)) {
   const { i, repeated } = row, unit = page.units[i], before = page.units[i - 1] || "", claimed = claimedOn(page, i);
   const said = [page.under[i].at(-1)?.text, groupAt(page, i), saying(page, i)].filter(Boolean).join(" ");
   let label = squash(name?.label).replace(/^[\s|:,-]+|[\s|:,-]+$/g, "");
-  const around = [page.title, ...page.under[i].map((h) => h.text), findDates(before).dates.length || unset(before) ? "" : before, said].join(" ");
-  if (name && nextDoor(label, around, page, i)) { name = { deadline: isDeadline({ label: "", quote: saying(page, i) }) || (name.deadline && !OPENS.test(saying(page, i))) }; label = ""; }
+  const around = [page.title, ...page.under[i].map((h) => h.text), datesIn(before) || unset(before) ? "" : before, said].join(" ");
+  if (name && nextDoor(label, around, page, i)) { name = { deadline: asksFor(saying(page, i)) || (name.deadline && !OPENS.test(saying(page, i))) }; label = ""; }
   // The model may answer a row without a name, or with the title of its section or a number: its own line says it.
   if (name && (!label || noName(label, page, i) || strayName(label, `${around} ${ASIDE.test(unit) ? listUnder(page, i) : ""}`, page))) label = rowName(page, i);
   const kinds = kindsOf(label), own = kindsOf(said);
   const fits = kinds.length && own.length ? kinds.some((k) => own.includes(k)) : !/[a-z]{3}/i.test(findDates(unit).rest) || [...stems(label)].some((w) => stems(around).has(w));
+  // "Registration" / "16 February 2027 - 5 July 2027": a period right under its heading, or in a list whose names stand over their dates.
+  const period = findDates(unit), head = page.under[i].at(-1), near = [...page.lone].filter(([k, j]) => j >= 0 && j !== null && page.under[k].at(-1) === head);
+  const spans = period.dates.length > 1 && isFiller(period.rest) && (head?.text === before || (near.length > 1 && near.every(([k, j]) => j === k - 1) && !datesIn(before)));
+  if (spans) label = before;
   // "Early bird" / "until 15 April | Regular" / "after 15 April": the line over it is the other half of a period.
-  const known = !!nameAt(page, i) || (!!label && fits && !/^\W*after\W*$/i.test(findDates(unit).rest));
+  const known = spans || !!nameAt(page, i) || (!!label && fits && !/^\W*after\W*$/i.test(findDates(unit).rest));
   const v = { ...judge({ url: page.url, label: known ? label : "", date: claimed, quote: unit }, pages, now, i, repeated), row: row.row };
   if (!known) {
     v.unnamed = true;
@@ -1028,39 +1162,44 @@ function verdictOn(row, page, pages, now, name = page.called.get(row.row)) {
   }
   // A posting day or the event itself. A line that says something is due stays a deadline, whatever the model says,
   // and one that only says that something opens or is shown is none.
-  if (startsOnly(page, i) || showsOnly(page, i) || name?.deadline === false && kindOf(saying(page, i)) !== "notification" && !isDeadline({ label: "", quote: saying(page, i) })) return { id: v.id, row: v.row, status: "other", label: v.label, event: v.event, claimed, quote: unit, url: v.url, message: "Not a deadline." };
-  return v;
+  const due = saysDue(page, i), none = name?.deadline === false && kindOf(saying(page, i)) !== "notification" && !asksFor(saying(page, i)) ? "Not a deadline."
+    : due === false ? "This line does not say that something is due on this day." : "";
+  if (none) return { id: v.id, row: v.row, status: "other", label: v.label, event: v.event, claimed, quote: unit, url: v.url, message: none };
+  return due === null && v.status !== "held" ? { ...v, status: "held", claimed, reason: "not_sure", message: HELD.not_sure() } : v;
 }
 
-// "Rebuttal starts", "Submissions open", "Registration opens on". Not "open until", a range, a name with a due day in
-// it, a day counted from the start of the event, or a mark that something is open now ("Paper submission", "Open").
-const STARTS = /\b(?:opens|opening|starts?|begins?|commences?|launch(?:es)?|goes live)\W*$/i;
-const OPEN_ALL = /s open\W*$/i;
-const NOT_START = /\b(?:deadlines?|due|clos\w+|until|till|by|before|prior|ahead|ends?|last)\b|\b(?:now|still|currently|is|are|remains?) open\b|\b(?:after|when|once|must)\b|\b(?:at|to|from|for|of) (?:\w+ ){1,3}(?:start|opening)\W*$/i;
-// "Reviews released to authors", "The programme is published online", "Disclosure of the data set": something is shown on
-// that day. The verb ends the name: in "Full papers, published in LNCS" it tells of the papers. A result is the answer
-// to the authors, and a preprint is posted by them.
-const SHOWN = /\b(?<!\b(?:to be|not) )(?:published|posted|released|disclosed)(?: online| (?:to|for) (?:the )?(?:authors|public)| on(?:line on)? (?:the |our )?(?:website|site|web))?$|^(?:publication|release|disclosure) of (?:the |all )?(?:data|test|training|programme?|proceedings|reviews|schedule)\b/i;
-const NOT_SHOWN = /\b(?:must|before|by|until|wish|if|accept\w*|results?|outcomes?|decisions?|winners?|awards?|grants?|scores?|speakers?|select\w*|shortlist\w*|finalists?|status|embargo\w*|preprints?|papers?|abstracts?|posters?|cameras?)\b/i;
-// "Notification: December 23", "Consortium: February 12" in one list: the event by its bare name, after the answer to
-// the authors. With no answer before it, "Conference: February 12" can be the day its papers are due.
-const EVENT_ITSELF = /^(?:the |main )*(?:consortium|conference|symposium|congress|event)$/i;
-const afterAnswer = (page, i, date) => {
-  const over = page.under[i]?.at(-1), said = `${over?.text || ""} ${page.groups[i] || ""}`, day = (d) => d?.year && !d.range ? Date.UTC(d.year, d.month - 1, d.day) : NaN;
-  if (DUE.test(said) || kindOf(said) !== null || /\bearly\b|\bpapers?\b/i.test(said)) return false;
-  const answers = page.rows.filter((r) => page.under[r.i]?.at(-1) === over && kindOf(page.units[r.i]) === "notification").map((r) => [r.i, day(findDates(page.units[r.i]).dates[0])]);
-  return answers.some(([k, d]) => k < i && page.groups[k] === page.groups[i] && d < day(date)) && !answers.some(([, d]) => d > day(date));
-};
-const showsOnly = (page, i) => {
-  const { dates, rest } = findDates(page.units[i]), own = squash((page.lone.has(i) ? nameAt(page, i) ?? "" : lineName(page.units[i])).replace(/\([^()]*\)/g, " ")).replace(/^[\s|:,.-]+|[\s|:,.-]+$/g, "");
-  if (dates.length !== 1 || dates[0].range || DUE.test(`${own} ${rest}`) || kindOf(own) === "notification") return false;
-  return (EVENT_ITSELF.test(own) && afterAnswer(page, i, dates[0])) || (SHOWN.test(own) && !NOT_SHOWN.test(`${own} ${rest}`));
-};
-const startsOnly = (page, i) => {
-  const { dates, rest } = findDates(page.units[i]), own = (page.lone.has(i) ? nameAt(page, i) ?? "" : lineName(page.units[i])).replace(/\([^()]*\)/g, " ");
-  // "Full papers | 12 February | Submissions open": the words are a mark beside another name. Alone they are the name.
-  const all = OPEN_ALL.test(own) && (page.lone.has(i) || (dates.length === 1 && [rest.slice(0, dates[0].index), ...rest.slice(dates[0].index).split(/[|:,\u2013\u2014-]/)].flatMap((x) => x.split(/[|:,\u2013\u2014]/)).filter((x) => /\p{L}{3}/u.test(x.replace(/\b\w+day\b/, " "))).length === 1));
-  return dates.length === 1 && !dates[0].range && (STARTS.test(own) || all) && !NOT_START.test(own) && !NOT_START.test(rest);
+// Only a line of a shape that is known to say so is shown as a day on which something is due (true). A line with such words
+// in another shape is held (null), so a wording nobody has thought of makes no deadline. The rest are plain dates (false).
+const SEND = /\b(?:submi(?:t\w*|ssions?)|proposals?|applications?|appl(?:y|ied)|(?:pre-?)?regist(?:er(?:ed|ing)?|rations?)|enrol\w*|camera[- ]?ready|(?:final|revised) (?:\w+ )?(?:versions?|files?|manuscripts?)|manuscripts?|papers?|abstracts?|rebuttals?|responses?|uploads?|withdraw\w*|cancell?ations?|refunds?|payments?|nominations?|commitments?|early[- ]?bird)\b/i;
+// These name something due only beside a word such as "until".
+const ALSO = /\b(?:pay|send|cancel|fees?|rates?|discounts?|book(?:ings?)?|reserv\w+|hotels?|housing|rooms?|posters?|demos?|articles?|contributions?|materials?|art[ei]facts?|slides?|videos?|files?|requests?|nominat\w+|confirm\w*|copyright|forms?|drafts?|reviews?|scholarships?|grants?|awards?|visas?|orders?|exhibit\w*|sponsor\w*|entr(?:y|ies)|votes?|voting|ballots?|bids?|volunteer\w*|tickets?|member\w*|complet\w*|supplement\w*|corrections?|updates?|interest|intent|standard|regular|late|calls?)\b/i;
+const ANSWER = /(?:notif(?:y|ies|ied|ications?)|decisions?|outcomes?|results?|acceptances?|selections?|approvals?|informed)\b/i;
+const FIXED = /\b(?:deadlines?|due(?! to\b)|last (?:day|date)|final day|no later than|cut[- ]?off)\b|\ub9c8\uac10|\uae30\ud55c|\uae4c\uc9c0/i;
+const LIMIT = /\b(?:clos(?:e|es|ed|ing)|ends?|must|required)\b/i;
+const DAY_NAME = "(?: on| at| from| the| midnight| noon)*\\W*(?:\\w+day\\W*)?$";
+const UP_TO = new RegExp(`\\b(?:until|till|by|before|clos(?:e|es|ed|ing)|ends?|through)${DAY_NAME}`, "i");
+const FROM = new RegExp(`\\b(?:after|from|since|start\\w*|begin\\w*|(?:re-?)?open(?:s|ed|ing)?)${DAY_NAME}`, "i");
+const HAPPENING = /\b(?:(?:re-?)?open\w*|start\w*|beg[iu]n\w*|embargo\w*|ceremony|desk|sessions?\W*$)/i;
+const SHOWN = /\b(?:launch\w*|releas\w*|publi(?:sh|c)\w*|post(?:ed|ing)|live|online|announc\w*|conferred|(?:been|are) invited|held|tak(?:es?|ing) place|book|calls? for|on-?site|check-?in|breakfast|coffee|lunch|welcome|(?:days?|receptions?|presentations?|awards?|talks?|period|week)\W*$)/i;
+const TOLD = /\b(?:be|been|are|is) (?:\w+ )?(?:notified|informed|sent|communicated|announced|told|released|available|made)\b|\b(?:we|will) (?:notify|inform|announce|send)\b/i;
+// "Regular registration: 1 February" is the first day or the last. It is the last when the page lets the next fee begin then.
+const TIER = /^\W*(?:regular|standard|normal|general|late|on-?site) (?:\w+ )?registrations?\W*$/i;
+const nextFee = (page, d) => page.units.some((u) => { const { dates: [e], rest } = findDates(u); return e && /\bregist/i.test(u) && FROM.test(rest.slice(0, e.index)) && [0, 864e5].includes(dayOf({ ...e, year: 2000 }) - dayOf({ ...d, year: 2000 })); });
+const nameOf = (page, i) => (page.lone.has(i) ? nameAt(page, i) ?? "" : lineName(page.units[i]));
+const saysDue = (page, i) => {
+  const { dates, rest } = findDates(page.units[i]), lone = page.lone.has(i), name = nameOf(page, i).replace(/\([^()]*\)/g, " ");
+  if (dates.length !== 1 || dates[0].range || (lone && !name)) return true;
+  const before = rest.slice(0, dates[0].index).replace(/\([^()]*\)/g, " ");
+  // "Full papers | 12 February | Submissions open": behind the date the word is a mark of today, before it the name.
+  const own = !lone && ownWords(before).length ? name.replace(/\bopen\W*$/i, "") : name, send = SEND.test(own), also = ALSO.test(lone ? own : before), unsure = (send || ALSO.test(own) || ANSWER.test(own)) && !HAPPENING.test(own) && !SHOWN.test(own) ? null : false;
+  // "... will be held on the last day, 6 June" tells the day of the event; "details on registration will be available by 1 May" that of the details.
+  if (stamped(page.units[i]) || FROM.test(before) || /\b(?:held|tak(?:es?|ing) place) (?:on|from|during)\b[^:;]*$/i.test(before)) return false;
+  if (!FIXED.test(own) && /\b(?<!\bmust )(?:be|is|are) (?:made )?(?:available|released|announced|published|posted)\b/i.test(before)) return ANSWER.test(own) || unsure;
+  if (FIXED.test(own) || ((send || also) && UP_TO.test(before) && !/embargo|\bdesk\b/i.test(own))) return true;
+  if (!lone && (/\b(?:must|will|is|are|be|been|can|may|you|we|your|our|they)\b/i.test(own) || own.split(" ").length > 14)) return (ANSWER.test(own) && TOLD.test(own)) || (send && LIMIT.test(own)) || unsure;
+  if (HAPPENING.test(own)) return false;
+  if (TIER.test(own) && !nextFee(page, dates[0])) return null;
+  return ANSWER.test(own) || ((send || ALSO.test(own)) && LIMIT.test(own)) || (send && !SHOWN.test(own)) || unsure;
 };
 
 // A day by which something is due, not a decision, an opening day or the event itself.
@@ -1069,6 +1208,7 @@ const HAPPENS = /\b(?:acceptances?|results?|announce\w*|releas\w+|posted|publi(?
 // "Workshops: February 8", "Doctoral Consortium Day: June 8": the event itself, unless what is over the line
 // says that they are due.
 const EVENT_DAY = /^(?:workshops|tutorials|.{0,60}\bday)$/i;
+const asksFor = (quote) => isDeadline({ label: "", quote });
 export const isDeadline = (v) => {
   const words = squash(findDates(v.quote).rest).replace(/^[\s|:,.-]+|[\s|:,.-]+$/g, "");
   if (EVENT_DAY.test(words) && !DUE.test(words) && (/day$/i.test(words) || !/\b(?:deadlines?|due)\b/i.test(v.label))) return false;
@@ -1081,12 +1221,13 @@ export const isDeadline = (v) => {
 // What the model reads: each row with its number, under its heading and beside the line before it, and the lines
 // on time zones and on dates to be announced. In parts, because one model answer holds about 35 rows and a longer
 // one loses all of them.
-export function partsOf(page, rows = page.rows.filter((r) => !r.more), max = 6000) {
+export function partsOf(page, all = page.rows, max = 6000) {
+  const rows = all.filter((r) => !r.odd);
   // Even parts of about 20: after a last part of one row, the model sent all the earlier rows again.
   const size = Math.ceil(rows.length / Math.max(1, Math.round(rows.length / 20)));
   const at = new Map(rows.map((r) => [r.i, r.row])), loose = new Set([...page.units.keys()].filter((i) => {
     const u = page.units[i];
-    return !at.has(i) && !findDates(u).dates.length && ((NOTE.test(u) && findZones(u).zones.length) || UNSET.test(u));
+    return !at.has(i) && !datesIn(u) && ((NOTE.test(u) && findZones(u).zones.length) || UNSET.test(u));
   }));
   const parts = [];
   if (!rows.length) return parts;
