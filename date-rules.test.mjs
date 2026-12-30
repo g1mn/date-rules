@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findDates, isDeadline, judge, judgeRow, partsOf, preparePage, unitsOf } from "./date-rules.js";
+import { findDates, isDeadline, judge, judgeRow, momentOf, partsOf, preparePage, unitsOf, withoutInitials } from "./date-rules.js";
 
 // Enough HTML for the made-up pages below: blocks become lines, cells are split by " | ", headings keep their line.
 // Any reader will do, as long as it gives preparePage() a title, the text and the headings with their line numbers.
@@ -1667,4 +1667,20 @@ test("the name of the first day is no title of the next, a place is no name of a
   const events = seen(`<h2>Our events</h2>${card("Harbour Design (HARB)", "21st Sep - 22nd Sep 2027", "Porto Vero, Italy")}${card("Pier Heritage (PIER)", "26th Oct - 28th Oct 2027", "Quay City, Greece")}`, (v) => v.label);
   assert.ok(events.length === 2 && !/Italy|Greece/.test(events.join()), events.join("\n"));
   assert.match(seen("<p>Applicants must have completed their degree no more than six years prior to October 3, 2027.</p>")[0], /^other/);
+});
+
+test("a day, an hour and a zone make one moment, or a reason why not", () => {
+  const day = { year: 2027, month: 3, day: 19 };
+  assert.equal(Date.parse(momentOf(day, "17:00", "CET", NOW).start), Date.parse("2027-03-19T16:00:00Z"));
+  assert.equal(Date.parse(momentOf(day, "", "AoE", NOW).start), Date.parse("2027-03-20T11:59:00Z"));
+  assert.equal(Date.parse(momentOf(day, "end-of-day", "AoE", NOW).start), Date.parse("2027-03-20T11:59:00Z"));
+  assert.equal(momentOf(day, "close of business", "CET", NOW).reason, "impossible_time");
+  assert.equal(momentOf(day, "17:00", "IST", NOW).reason, "unclear_zone");
+  assert.equal(momentOf(day, "25:99", "UTC", NOW).reason, "impossible_time");
+  assert.equal(momentOf({ year: 2026, month: 3, day: 19 }, "17:00", "UTC", NOW).reason, "already_past");
+});
+
+test("the initials of a name are no time zone", () => {
+  assert.doesNotMatch(withoutInitials("Funded by the Japan Science and Technology (JST)"), /JST/);
+  assert.match(withoutInitials("Until 17:00 Japan Standard Time (JST)"), /JST/);
 });

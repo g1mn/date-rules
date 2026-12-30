@@ -124,13 +124,16 @@ CITIES.set("Beijing", "Asia/Shanghai");
 const CITY_TIME = /\b(\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)?)(?: local)? [Tt]ime\b|\blocal time (?:in|of) (\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)?)|(?<=\(\d\d?[:.]\d\d,? )(\p{Lu}\p{L}+(?: \p{Lu}\p{L}+)?)(?=\))/gu;
 const TWO_ZONES = new Set(["IST", "CST", "BST", "AST", "MST"]);
 
+// "Japanese Science and Technology Agency (JST)" is no time zone.
+export const withoutInitials = (text) => text.replace(/\(([A-Z]{2,4})\)/g, (all, short, at) => {
+  const over = text.slice(Math.max(0, at - 120), at).split(/[^\p{L}\s'-]/u).at(-1), long = over.split(/\s+/).filter((w) => /^\p{Lu}/u.test(w));
+  return !/\b(?:time\w*|standard|daylight|summer|earth|central|eastern|western|pacific|mountain|\w+day)\b/i.test(over) && long.length >= short.length && long.map((w) => w[0]).join("").endsWith(short) ? " ".repeat(all.length) : all;
+});
+
 function findZones(rest) {
   const zones = [];
   if (!/\d|\btimes?\b/i.test(rest)) rest = rest.replace(/\bUTC (?=\p{Lu}\p{Ll}{3})/gu, "    "); // a university in France
-  rest = rest.replace(/\(([A-Z]{2,4})\)/g, (all, short, at) => {
-    const over = rest.slice(Math.max(0, at - 120), at).split(/[^\p{L}\s'-]/u).at(-1), long = over.split(/\s+/).filter((w) => /^\p{Lu}/u.test(w));
-    return !/\b(?:time\w*|standard|daylight|summer|earth|central|eastern|western|pacific|mountain|\w+day)\b/i.test(over) && long.length >= short.length && long.map((w) => w[0]).join("").endsWith(short) ? " ".repeat(all.length) : all;
-  });
+  rest = withoutInitials(rest);
   rest = rest.replace(/\b(?:UTC|GMT)\s?\/\s?(?=(?:UTC|GMT)\b)/gi, (all) => " ".repeat(all.length)); // "GMT/UTC-12:00" is one zone
   let left = rest.replace(/\b(?:UTC|GMT)\s*([+\-\u2212\u2013])\s*(\d{1,2})(?::?(\d{2}))?/gi, (all, sign, h, m) => {
     const offset = (sign === "+" ? 1 : -1) * (Number(h) * 60 + Number(m || 0));
@@ -351,6 +354,17 @@ function settle(x, now) {
   if (at <= now) return { ...more, reason: "already_past" };
   if (at > now + 3 * 366 * 86_400_000) return { ...more, reason: "too_far" };
   return more;
+}
+
+// The instant of a day whose hour and zone were copied from the page, or why there is none.
+export function momentOf({ year, month, day }, time, zone, now) {
+  const { zones, unclear, odd } = findZones(`${time} ${zone}`), midnight = /\bmidnight\b/i.test(time);
+  let times = findTimes(time);
+  // "End-of-day" is an hour that the page gives, unlike "close of business", which no two offices share.
+  if (!times.length && /\bend[\s-]+of[\s-]+(?:the[\s-]+)?day\b/i.test(time)) times = [{ h: 23, min: 59, valid: true }];
+  if (time && !times.length && !midnight) return { reason: "impossible_time", message: "That hour could not be read." };
+  const x = { dates: [1], date: { year, month, day, valid: true }, zones, unclear, odd, times, midnight, deadline: true }, s = settle(x, now);
+  return s.reason ? { ...s, message: HELD[s.reason]({ ...x, ...s }) } : s;
 }
 
 const GENERIC = /^(?:the|welcome to|sample page|call for (?:papers|participation|abstracts|proposals)|cfp|important dates|key dates|dates|deadlines|submissions?|registration(?: and travel)?|travel|home)(?=[\s:|,\-\u2013\u2014]|$)[\s:|,\-\u2013\u2014]*/i;
@@ -1089,7 +1103,7 @@ function disagreement(claim, unit, at, said, kind, mine, page, pages, now) {
 }
 
 // FNV-1a over the instant, so a confirmed id never stands for another date.
-function idOf(text) {
+export function idOf(text) {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return `d${(h >>> 0).toString(36)}`;

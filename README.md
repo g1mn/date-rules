@@ -31,6 +31,8 @@ judge({ ...claim, date: "2027-03-12", quote: "Full papers are due on March 12, 2
 - two dates for one deadline, on one page or on several
 - a date that has passed
 
+If a model has already copied the hour and the zone from the page, `momentOf({ year, month, day }, "17:00", "CET", Date.now())` gives the moment in UTC, or the reason there is none. Whether those words are on the page is for the caller to check.
+
 `HELD_REASONS` lists every reason. `page.rows` holds every line of the page with a date, and `judgeRow()` gives the verdict on one of them.
 
 ## Run the tests
