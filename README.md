@@ -2,6 +2,10 @@
 
 `date-rules.js` checks a deadline against the page it comes from and tells you if the page's own words prove it. You give it the text of the page, a date and the sentence it was read from. It answers `proven`, `day` (the day is proven, the page gives no hour with a time zone) or `held`, which means not confirmed, with the reason.
 
+It is the check inside [Cite the Date](https://cite-the-date.pages.dev/), a site that shows the deadlines in a call for papers, each with the sentence that proves it.
+
+[![On Cite the Date, a click on a deadline marks the sentence on the page that proves it](cite-the-date.webp)](https://cite-the-date.pages.dev/)
+
 It is one JavaScript file with no dependencies. It runs in a browser and in Node, and it makes no network calls and asks no model. That makes it a good last step after a language model has read a page: the model proposes, the rules look again.
 
 ```js
